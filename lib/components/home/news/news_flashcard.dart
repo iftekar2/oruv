@@ -8,13 +8,11 @@ class NewsFlashcard extends StatelessWidget {
   /// Normalized horizontal drag progress in [-1.0, 1.0].
   /// Negative values indicate swiping left (skip); positive values indicate swiping right (read).
   final double swipeProgress;
-  final bool isInteractive;
 
   const NewsFlashcard({
     super.key,
     required this.article,
     this.swipeProgress = 0.0,
-    this.isInteractive = true,
   });
 
   static const Color _inkPrimary = Color(0xFF1B1B1D);
@@ -144,7 +142,7 @@ class NewsFlashcard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       article.displaySummary,
-                      maxLines: 8,
+                      maxLines: 10,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 15.5,
@@ -154,68 +152,6 @@ class NewsFlashcard extends StatelessWidget {
                       ),
                     ),
                   ),
-
-                  const SizedBox(height: 12),
-
-                  // Subtle swipe hint footer
-                  if (isInteractive)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFAF8F6),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: const Color(0xFFF0EBE6),
-                          width: 1,
-                        ),
-                      ),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.arrow_back_rounded,
-                                size: 15,
-                                color: _inkMuted,
-                              ),
-                              SizedBox(width: 5),
-                              Text(
-                                'Swipe left to skip',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                  color: _inkMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Swipe right to read',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: _emerald,
-                                ),
-                              ),
-                              SizedBox(width: 5),
-                              Icon(
-                                Icons.arrow_forward_rounded,
-                                size: 15,
-                                color: _emerald,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
                 ],
               ),
             ),

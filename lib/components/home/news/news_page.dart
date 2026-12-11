@@ -445,23 +445,6 @@ class _NewsPageState extends State<NewsPage>
             ),
           ),
         ),
-        const SizedBox(width: 6),
-        IconButton(
-          tooltip: 'Refresh articles',
-          onPressed: _isLoading ? null : _loadNews,
-          icon: const Icon(
-            Icons.refresh_rounded,
-            color: _inkPrimary,
-            size: 22,
-          ),
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(50),
-              side: const BorderSide(color: _borderColor, width: 1.2),
-            ),
-          ),
-        ),
       ],
     );
   }
@@ -533,7 +516,6 @@ class _NewsPageState extends State<NewsPage>
                 key: ValueKey(article.id),
                 article: article,
                 swipeProgress: swipeProgress,
-                isInteractive: true,
               ),
             ),
           ),
@@ -561,7 +543,6 @@ class _NewsPageState extends State<NewsPage>
               child: NewsFlashcard(
                 key: ValueKey(article.id),
                 article: article,
-                isInteractive: false,
               ),
             ),
           ),
@@ -571,8 +552,6 @@ class _NewsPageState extends State<NewsPage>
   }
 
   Widget _buildActionButtons(double cardWidth) {
-    final canUndo = _dismissedHistory.isNotEmpty && !_isAnimatingOut;
-
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -587,25 +566,12 @@ class _NewsPageState extends State<NewsPage>
           onTap: () => _animateSwipeOut(isRight: false, cardWidth: cardWidth),
         ),
 
-        const SizedBox(width: 22),
+        const SizedBox(width: 32),
 
-        // Undo last skip
+        // Save (Swipe Right)
         _CircleActionButton(
-          icon: Icons.undo_rounded,
-          label: 'Undo',
-          iconColor: canUndo ? _inkPrimary : const Color(0xFFBEB8B4),
-          backgroundColor: const Color(0xFFFAF8F6),
-          borderColor: _borderColor,
-          size: 46,
-          onTap: canUndo ? _handleUndo : null,
-        ),
-
-        const SizedBox(width: 22),
-
-        // Read (Swipe Right)
-        _CircleActionButton(
-          icon: Icons.menu_book_rounded,
-          label: 'Read',
+          icon: Icons.bookmark_rounded,
+          label: 'Save',
           iconColor: Colors.white,
           backgroundColor: _emerald,
           borderColor: _emerald,
