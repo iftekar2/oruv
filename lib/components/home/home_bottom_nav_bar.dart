@@ -35,6 +35,12 @@ class HomeBottomNavBar extends StatelessWidget {
         icon: Icons.bar_chart_rounded,
         activeIcon: Icons.bar_chart_rounded,
       ),
+
+      const _NavBarItemData(
+        label: 'News',
+        icon: Icons.newspaper_outlined,
+        activeIcon: Icons.newspaper_rounded,
+      ),
     ];
 
     return Container(
@@ -48,7 +54,7 @@ class HomeBottomNavBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: List.generate(items.length, (index) {
@@ -64,15 +70,17 @@ class HomeBottomNavBar extends StatelessWidget {
                     children: [
                       Icon(
                         isSelected ? item.activeIcon : item.icon,
-                        size: 30,
+                        size: 26,
                         color: isSelected ? _activeColor : _inactiveIconColor,
                       ),
 
                       const SizedBox(height: 4),
                       Text(
                         item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.lora(
-                          fontSize: 15,
+                          fontSize: 13.5,
                           fontWeight: isSelected
                               ? FontWeight.w600
                               : FontWeight.w400,

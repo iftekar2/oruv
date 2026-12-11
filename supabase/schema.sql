@@ -248,3 +248,80 @@ create policy "Users can delete own login logs"
   on public.login_logs for delete
   using (auth.uid() = user_id);
 
+
+-- ============================================================================
+-- 5. NEWS ARTICLES TABLE (Stores scraped Oruv news articles)
+-- ============================================================================
+create table if not exists public.news_articles (
+  id uuid default gen_random_uuid() primary key,
+  title text not null,
+  source text,
+  published_date timestamptz,
+  direct_url text not null unique,
+  content text not null,
+  summary text,
+  created_at timestamptz default timezone('utc'::text, now()) not null,
+  updated_at timestamptz default timezone('utc'::text, now()) not null
+);
+
+-- Safely add columns if public.news_articles already existed
+alter table public.news_articles add column if not exists title text;
+alter table public.news_articles add column if not exists source text;
+alter table public.news_articles add column if not exists published_date timestamptz;
+alter table public.news_articles add column if not exists direct_url text;
+alter table public.news_articles add column if not exists content text;
+alter table public.news_articles add column if not exists summary text;
+
+create index if not exists idx_news_articles_published_date
+  on public.news_articles(published_date desc);
+
+create index if not exists idx_news_articles_source
+  on public.news_articles(source);
+
+alter table public.news_articles enable row level security;
+
+-- Allow signed-in Oruv app users to read news articles
+drop policy if exists "Authenticated users can view news articles" on public.news_articles;
+create policy "Authenticated users can view news articles"
+  on public.news_articles for select
+  to authenticated
+  using (true);
+
+
+-- ============================================================================
+-- 6. USER NEWS INTERACTIONS TABLE (Per-user swipe left/right persistence)
+-- ============================================================================
+create table if not exists public.user_news_interactions (
+  user_id uuid references auth.users(id) on delete cascade not null,
+  article_id uuid references public.news_articles(id) on delete cascade not null,
+  action text not null check (action in ('dismissed', 'liked')),
+  created_at timestamptz default timezone('utc'::text, now()) not null,
+  primary key (user_id, article_id)
+);
+
+create index if not exists idx_user_news_interactions_user_action
+  on public.user_news_interactions(user_id, action);
+
+alter table public.user_news_interactions enable row level security;
+
+drop policy if exists "Users can view own news interactions" on public.user_news_interactions;
+create policy "Users can view own news interactions"
+  on public.user_news_interactions for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "Users can insert own news interactions" on public.user_news_interactions;
+create policy "Users can insert own news interactions"
+  on public.user_news_interactions for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can update own news interactions" on public.user_news_interactions;
+create policy "Users can update own news interactions"
+  on public.user_news_interactions for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can delete own news interactions" on public.user_news_interactions;
+create policy "Users can delete own news interactions"
+  on public.user_news_interactions for delete
+  using (auth.uid() = user_id);
+

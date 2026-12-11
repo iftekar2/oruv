@@ -8,6 +8,7 @@ import 'package:oruv/components/home/home_top_app_bar.dart';
 import 'package:oruv/components/home/insights_page.dart';
 import 'package:oruv/components/home/mindful_break_sheet.dart';
 import 'package:oruv/components/home/models/home_models.dart';
+import 'package:oruv/components/home/news/news_page.dart';
 import 'package:oruv/components/home/rule_editor_sheet.dart';
 import 'package:oruv/components/home/shields_page.dart';
 import 'package:oruv/components/onboarding/onboarding_data.dart';
@@ -621,6 +622,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           timeSavedText: snapshot.projectedTimeText,
           onConnectScreenTime: _handleConnectScreenTime,
         ),
+        const NewsPage(),
       ],
     );
   }

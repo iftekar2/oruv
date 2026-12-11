@@ -3,6 +3,7 @@ import 'package:oruv/components/onboarding/onboarding_data.dart';
 import 'package:oruv/components/onboarding/onboarding_service.dart';
 import 'package:oruv/services/auth_redirect_service.dart';
 import 'package:oruv/services/google_auth_service.dart';
+import 'package:oruv/services/news_service.dart';
 import 'package:oruv/services/preferences_service.dart';
 import 'package:oruv/services/schedule_service.dart';
 import 'package:oruv/services/screen_time_service.dart';
@@ -27,6 +28,7 @@ class AccountLifecycleService {
   }) async {
     OnboardingData.instance.reset();
     ScheduleService.resetLocalCaches();
+    NewsService.resetLocalCaches();
 
     await AuthRedirectService.clearAllPendingFlows();
     await ScreenTimeService.resetLocalAccountState(
