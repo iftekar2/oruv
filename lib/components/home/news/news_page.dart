@@ -25,7 +25,6 @@ class _NewsPageState extends State<NewsPage>
 
   List<NewsArticleModel> _deck = [];
   List<NewsArticleModel> _savedArticles = [];
-  final List<NewsArticleModel> _dismissedHistory = [];
 
   bool _isLoading = true;
   String? _errorMessage;
@@ -175,8 +174,6 @@ class _NewsPageState extends State<NewsPage>
         if (isRight) {
           _savedArticles.removeWhere((a) => a.id == swipedArticle.id);
           _savedArticles.insert(0, swipedArticle);
-        } else {
-          _dismissedHistory.add(swipedArticle);
         }
         _dragOffset = Offset.zero;
         _isAnimatingOut = false;
@@ -195,17 +192,6 @@ class _NewsPageState extends State<NewsPage>
     _cardAnimController
       ..duration = const Duration(milliseconds: 230)
       ..forward(from: 0);
-  }
-
-  Future<void> _handleUndo() async {
-    if (_isAnimatingOut || _dismissedHistory.isEmpty) return;
-    HapticFeedback.selectionClick();
-    final restored = _dismissedHistory.removeLast();
-    setState(() {
-      _deck.insert(0, restored);
-      _dragOffset = Offset.zero;
-    });
-    await NewsService.undoSwipe(restored.id);
   }
 
   void _openArticleReader(NewsArticleModel article) {
@@ -291,60 +277,12 @@ class _NewsPageState extends State<NewsPage>
                               const SizedBox(height: 10),
                           itemBuilder: (_, index) {
                             final article = _savedArticles[index];
-                            return InkWell(
-                              borderRadius: BorderRadius.circular(18),
+                            return _buildSavedArticleTile(
+                              article,
                               onTap: () {
                                 Navigator.of(sheetContext).pop();
                                 _openArticleReader(article);
                               },
-                              child: Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFAF8F6),
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: _borderColor,
-                                    width: 1,
-                                  ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Text(
-                                          article.displaySource,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color: _emerald,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          article.relativeTimeLabel(),
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: _inkSecondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      article.title,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.lora(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                        color: _inkPrimary,
-                                        height: 1.3,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             );
                           },
                         ),
@@ -374,7 +312,7 @@ class _NewsPageState extends State<NewsPage>
                 : _errorMessage != null
                 ? _buildErrorState()
                 : _deck.isEmpty
-                ? _buildEmptyState()
+                ? _buildCaughtUpSavedView()
                 : _buildDeckAndControls(),
           ),
         ],
@@ -384,6 +322,8 @@ class _NewsPageState extends State<NewsPage>
 
   Widget _buildHeader() {
     final remainingCount = _deck.length;
+    final isCaughtUp = !_isLoading && _errorMessage == null && _deck.isEmpty;
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -404,7 +344,7 @@ class _NewsPageState extends State<NewsPage>
                 _isLoading
                     ? 'Loading today\'s stories...'
                     : remainingCount == 0
-                    ? 'All caught up'
+                    ? 'You\'re all caught up'
                     : '$remainingCount ${remainingCount == 1 ? 'article' : 'articles'} left to review',
                 style: const TextStyle(
                   fontSize: 13.5,
@@ -415,37 +355,93 @@ class _NewsPageState extends State<NewsPage>
             ],
           ),
         ),
-        InkWell(
-          onTap: _openSavedArticlesSheet,
-          borderRadius: BorderRadius.circular(22),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: _emeraldTint,
-              borderRadius: BorderRadius.circular(22),
+        if (!isCaughtUp)
+          InkWell(
+            onTap: _openSavedArticlesSheet,
+            borderRadius: BorderRadius.circular(22),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: _emeraldTint,
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.bookmarks_outlined,
+                    size: 17,
+                    color: _emerald,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    'Saved (${_savedArticles.length})',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: _emerald,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSavedArticleTile(
+    NewsArticleModel article, {
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFAF8F6),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: _borderColor, width: 1),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                const Icon(
-                  Icons.bookmarks_outlined,
-                  size: 17,
-                  color: _emerald,
-                ),
-                const SizedBox(width: 5),
                 Text(
-                  'Saved (${_savedArticles.length})',
+                  article.displaySource,
                   style: const TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: _emerald,
                   ),
                 ),
+                const SizedBox(width: 8),
+                Text(
+                  article.relativeTimeLabel(),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: _inkSecondary,
+                  ),
+                ),
               ],
             ),
-          ),
+            const SizedBox(height: 6),
+            Text(
+              article.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.lora(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: _inkPrimary,
+                height: 1.3,
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
@@ -582,96 +578,74 @@ class _NewsPageState extends State<NewsPage>
     );
   }
 
-  Widget _buildEmptyState() {
-    return Center(
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 34),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFAF8F6),
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: _borderColor, width: 1.2),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 64,
-              height: 64,
-              decoration: const BoxDecoration(
-                color: _emeraldTint,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.check_rounded,
-                size: 32,
-                color: _emerald,
-              ),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              'You\'re all caught up',
-              style: GoogleFonts.lora(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: _inkPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'You\'ve reviewed all available articles for now. Fresh stories arrive daily.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 14.5,
-                height: 1.55,
-                color: _inkSecondary,
-              ),
-            ),
-            const SizedBox(height: 22),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (_dismissedHistory.isNotEmpty) ...[
-                  OutlinedButton.icon(
-                    onPressed: _handleUndo,
-                    icon: const Icon(Icons.undo_rounded, size: 17),
-                    label: const Text('Undo Last'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: _inkPrimary,
-                      side: const BorderSide(color: _borderColor, width: 1.2),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                ],
-                ElevatedButton.icon(
-                  onPressed: _loadNews,
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Check Again'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _emerald,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
+  Widget _buildCaughtUpSavedView() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 4, 2, 12),
+          child: Row(
+            children: [
+              Text(
+                'Saved Articles',
+                style: GoogleFonts.lora(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: _inkPrimary,
                 ),
-              ],
-            ),
-          ],
+              ),
+              const Spacer(),
+              Text(
+                '${_savedArticles.length}',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: _inkSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
+        const Divider(color: _borderColor, height: 1),
+        Expanded(
+          child: RefreshIndicator(
+            color: _emerald,
+            onRefresh: _loadNews,
+            child: _savedArticles.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 48,
+                    ),
+                    children: [
+                      const Text(
+                        'Articles you swipe right on will appear here so you can re-read them anytime.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          height: 1.5,
+                          color: _inkSecondary,
+                        ),
+                      ),
+                    ],
+                  )
+                : ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(0, 14, 0, 24),
+                    itemCount: _savedArticles.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (_, index) {
+                      final article = _savedArticles[index];
+                      return _buildSavedArticleTile(
+                        article,
+                        onTap: () => _openArticleReader(article),
+                      );
+                    },
+                  ),
+          ),
+        ),
+      ],
     );
   }
 
