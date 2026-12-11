@@ -230,26 +230,16 @@ class _NewsPageState extends State<NewsPage>
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(22, 18, 22, 12),
-                  child: Row(
-                    children: [
-                      Text(
-                        'Saved Articles',
-                        style: GoogleFonts.lora(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w700,
-                          color: _inkPrimary,
-                        ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Saved Articles',
+                      style: GoogleFonts.lora(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                        color: _inkPrimary,
                       ),
-                      const Spacer(),
-                      Text(
-                        '${_savedArticles.length}',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: _inkSecondary,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 const Divider(color: _borderColor, height: 1),
@@ -430,13 +420,11 @@ class _NewsPageState extends State<NewsPage>
             const SizedBox(height: 6),
             Text(
               article.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
               style: GoogleFonts.lora(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
                 color: _inkPrimary,
-                height: 1.3,
+                height: 1.35,
               ),
             ),
           ],
@@ -579,73 +567,41 @@ class _NewsPageState extends State<NewsPage>
   }
 
   Widget _buildCaughtUpSavedView() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(2, 4, 2, 12),
-          child: Row(
-            children: [
-              Text(
-                'Saved Articles',
-                style: GoogleFonts.lora(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: _inkPrimary,
-                ),
+    return RefreshIndicator(
+      color: _emerald,
+      onRefresh: _loadNews,
+      child: _savedArticles.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: 48,
               ),
-              const Spacer(),
-              Text(
-                '${_savedArticles.length}',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: _inkSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const Divider(color: _borderColor, height: 1),
-        Expanded(
-          child: RefreshIndicator(
-            color: _emerald,
-            onRefresh: _loadNews,
-            child: _savedArticles.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 48,
-                    ),
-                    children: [
-                      const Text(
-                        'Articles you swipe right on will appear here so you can re-read them anytime.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          height: 1.5,
-                          color: _inkSecondary,
-                        ),
-                      ),
-                    ],
-                  )
-                : ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(0, 14, 0, 24),
-                    itemCount: _savedArticles.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (_, index) {
-                      final article = _savedArticles[index];
-                      return _buildSavedArticleTile(
-                        article,
-                        onTap: () => _openArticleReader(article),
-                      );
-                    },
+              children: const [
+                Text(
+                  'Articles you swipe right on will appear here so you can re-read them anytime.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    height: 1.5,
+                    color: _inkSecondary,
                   ),
-          ),
-        ),
-      ],
+                ),
+              ],
+            )
+          : ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(0, 4, 0, 24),
+              itemCount: _savedArticles.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (_, index) {
+                final article = _savedArticles[index];
+                return _buildSavedArticleTile(
+                  article,
+                  onTap: () => _openArticleReader(article),
+                );
+              },
+            ),
     );
   }
 
