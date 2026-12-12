@@ -275,6 +275,9 @@ alter table public.news_articles add column if not exists summary text;
 create index if not exists idx_news_articles_published_date
   on public.news_articles(published_date desc);
 
+create index if not exists idx_news_articles_created_at
+  on public.news_articles(created_at desc);
+
 create index if not exists idx_news_articles_source
   on public.news_articles(source);
 

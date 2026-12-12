@@ -20,23 +20,57 @@ enum NewsSwipeAction {
   }
 }
 
+/// Represents an active daily 8:00 AM Eastern Time (`America/New_York`) briefing cycle.
+class NewsBriefingCycle {
+  /// NY calendar date string (`YYYY-MM-DD`) identifying the active 8:00 AM cycle.
+  final String cycleKey;
+
+  /// UTC instant when this cycle began (`08:00:00` Eastern on [cycleKey]).
+  final DateTime cycleStartUtc;
+
+  /// UTC instant when the next cycle begins (`08:00:00` Eastern on the next day).
+  final DateTime nextResetUtc;
+
+  /// Start of the scrape timestamp window (`04:00:00` Eastern on [cycleKey])
+  /// that captures the morning 8:00 AM scrape batch while excluding yesterday's rows.
+  final DateTime batchWindowStartUtc;
+
+  /// End of the scrape timestamp window (`04:00:00` Eastern on the next day)
+  /// so an early pre-8AM scrape for tomorrow stays hidden until 8:00 AM Eastern.
+  final DateTime batchWindowEndUtc;
+
+  const NewsBriefingCycle({
+    required this.cycleKey,
+    required this.cycleStartUtc,
+    required this.nextResetUtc,
+    required this.batchWindowStartUtc,
+    required this.batchWindowEndUtc,
+  });
+}
+
 class NewsFeedResult {
   final List<NewsArticleModel> unread;
   final List<NewsArticleModel> saved;
   final int totalFetched;
+  final String cycleKey;
+  final DateTime nextResetUtc;
 
   const NewsFeedResult({
     required this.unread,
     required this.saved,
     required this.totalFetched,
+    required this.cycleKey,
+    required this.nextResetUtc,
   });
 }
 
 class NewsService {
   static const String _prefsKeyPrefix = 'oruv_news_interactions_';
+  static const int dailyBatchLimit = 10;
 
-  /// In-memory cache of the active user's interactions: articleId -> action.
+  /// In-memory cache of the active user's interactions for [_cachedCycleKey].
   static String? _cachedUserId;
+  static String? _cachedCycleKey;
   static final Map<String, NewsSwipeAction> _cachedInteractions = {};
 
   static String? _currentUserId() {
@@ -50,13 +84,100 @@ class NewsService {
   /// Clears in-memory interaction caches on sign-out or account switch.
   static void resetLocalCaches() {
     _cachedUserId = null;
+    _cachedCycleKey = null;
     _cachedInteractions.clear();
+  }
+
+  /// Returns `true` if [utc] falls within US Daylight Saving Time for
+  /// `America/New_York` (2nd Sunday in March 07:00 UTC .. 1st Sunday in Nov 06:00 UTC).
+  static bool isEasternDst(DateTime utc) {
+    final year = utc.year;
+    final march1 = DateTime.utc(year, 3, 1);
+    final firstSundayMarch = 1 + ((7 - march1.weekday) % 7);
+    final secondSundayMarch = firstSundayMarch + 7;
+    final dstStartUtc = DateTime.utc(year, 3, secondSundayMarch, 7);
+
+    final nov1 = DateTime.utc(year, 11, 1);
+    final firstSundayNov = 1 + ((7 - nov1.weekday) % 7);
+    final dstEndUtc = DateTime.utc(year, 11, firstSundayNov, 6);
+
+    return !utc.isBefore(dstStartUtc) && utc.isBefore(dstEndUtc);
+  }
+
+  /// Converts a New York wall-clock date/hour (outside the 1–2 AM transition hour)
+  /// to its exact UTC [DateTime].
+  static DateTime _easternWallClockToUtc(
+    int year,
+    int month,
+    int day,
+    int hour, [
+    int minute = 0,
+  ]) {
+    final estCandidateUtc = DateTime.utc(year, month, day, hour + 5, minute);
+    if (isEasternDst(estCandidateUtc)) {
+      return DateTime.utc(year, month, day, hour + 4, minute);
+    }
+    return estCandidateUtc;
+  }
+
+  /// Computes the active 8:00 AM Eastern Time (`America/New_York`) briefing cycle.
+  /// Every morning at 8:00 AM Eastern, the cycle rolls over to a fresh key and window.
+  static NewsBriefingCycle currentBriefingCycle({DateTime? now}) {
+    final nowUtc = (now ?? DateTime.now()).toUtc();
+    final offsetHours = isEasternDst(nowUtc) ? -4 : -5;
+    final nyWall = nowUtc.add(Duration(hours: offsetHours));
+
+    // Before 8:00 AM Eastern, the active briefing is still yesterday's 8:00 AM cycle.
+    final activeNyDate = nyWall.hour < 8
+        ? DateTime.utc(nyWall.year, nyWall.month, nyWall.day - 1)
+        : DateTime.utc(nyWall.year, nyWall.month, nyWall.day);
+    final nextNyDate = DateTime.utc(
+      activeNyDate.year,
+      activeNyDate.month,
+      activeNyDate.day + 1,
+    );
+
+    final cycleKey =
+        '${activeNyDate.year.toString().padLeft(4, '0')}-'
+        '${activeNyDate.month.toString().padLeft(2, '0')}-'
+        '${activeNyDate.day.toString().padLeft(2, '0')}';
+
+    return NewsBriefingCycle(
+      cycleKey: cycleKey,
+      cycleStartUtc: _easternWallClockToUtc(
+        activeNyDate.year,
+        activeNyDate.month,
+        activeNyDate.day,
+        8,
+      ),
+      nextResetUtc: _easternWallClockToUtc(
+        nextNyDate.year,
+        nextNyDate.month,
+        nextNyDate.day,
+        8,
+      ),
+      batchWindowStartUtc: _easternWallClockToUtc(
+        activeNyDate.year,
+        activeNyDate.month,
+        activeNyDate.day,
+        4,
+      ),
+      batchWindowEndUtc: _easternWallClockToUtc(
+        nextNyDate.year,
+        nextNyDate.month,
+        nextNyDate.day,
+        4,
+      ),
+    );
   }
 
   static Future<Map<String, NewsSwipeAction>> _loadLocalInteractions(
     String userId,
+    String cycleKey,
   ) async {
-    if (_cachedUserId == userId && _cachedInteractions.isNotEmpty) {
+    if (_cachedUserId == userId &&
+        _cachedCycleKey == cycleKey &&
+        _cachedInteractions.isNotEmpty) {
       return Map<String, NewsSwipeAction>.from(_cachedInteractions);
     }
 
@@ -66,8 +187,11 @@ class NewsService {
       final raw = prefs.getString('$_prefsKeyPrefix$userId');
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
-          for (final entry in decoded.entries) {
+        if (decoded is Map<String, dynamic> &&
+            decoded['cycleKey'] == cycleKey &&
+            decoded['items'] is Map<String, dynamic>) {
+          final items = decoded['items'] as Map<String, dynamic>;
+          for (final entry in items.entries) {
             final action = NewsSwipeAction.fromValue(entry.value?.toString());
             if (action != null) {
               result[entry.key] = action;
@@ -80,6 +204,7 @@ class NewsService {
     }
 
     _cachedUserId = userId;
+    _cachedCycleKey = cycleKey;
     _cachedInteractions
       ..clear()
       ..addAll(result);
@@ -88,18 +213,21 @@ class NewsService {
 
   static Future<void> _saveLocalInteractions(
     String userId,
+    String cycleKey,
     Map<String, NewsSwipeAction> interactions,
   ) async {
     _cachedUserId = userId;
+    _cachedCycleKey = cycleKey;
     _cachedInteractions
       ..clear()
       ..addAll(interactions);
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final encoded = jsonEncode(
-        interactions.map((key, value) => MapEntry(key, value.value)),
-      );
+      final encoded = jsonEncode({
+        'cycleKey': cycleKey,
+        'items': interactions.map((key, value) => MapEntry(key, value.value)),
+      });
       await prefs.setString('$_prefsKeyPrefix$userId', encoded);
     } catch (e) {
       debugPrint('NewsService._saveLocalInteractions note: $e');
@@ -107,10 +235,12 @@ class NewsService {
   }
 
   /// Splits fetched articles into unread (deck) and saved (liked) lists using
-  /// the user's recorded swipe interactions.
+  /// the user's recorded swipe interactions for the active 8:00 AM cycle.
   static NewsFeedResult partitionArticles({
     required List<NewsArticleModel> articles,
     required Map<String, NewsSwipeAction> interactions,
+    String cycleKey = '',
+    DateTime? nextResetUtc,
   }) {
     final unread = <NewsArticleModel>[];
     final saved = <NewsArticleModel>[];
@@ -130,30 +260,46 @@ class NewsService {
       unread: unread,
       saved: saved,
       totalFetched: articles.length,
+      cycleKey: cycleKey,
+      nextResetUtc:
+          nextResetUtc ?? DateTime.now().toUtc().add(const Duration(hours: 24)),
     );
   }
 
-  /// Loads recent articles from `public.news_articles` and filters them against
-  /// the user's swipe history in `public.user_news_interactions` (plus local cache).
-  static Future<NewsFeedResult> fetchFeed({int limit = 30}) async {
+  /// Loads today's 8:00 AM Eastern batch of scraped articles from `public.news_articles`
+  /// and scopes both unread and saved lists strictly to the current 8:00 AM cycle.
+  static Future<NewsFeedResult> fetchFeed({
+    int limit = dailyBatchLimit,
+    DateTime? now,
+  }) async {
+    final cycle = currentBriefingCycle(now: now);
     final client = Supabase.instance.client;
     final userId = _currentUserId();
     if (userId == null) {
-      return const NewsFeedResult(unread: [], saved: [], totalFetched: 0);
+      return NewsFeedResult(
+        unread: const [],
+        saved: const [],
+        totalFetched: 0,
+        cycleKey: cycle.cycleKey,
+        nextResetUtc: cycle.nextResetUtc,
+      );
     }
 
-    final localInteractions = await _loadLocalInteractions(userId);
+    final localInteractions = await _loadLocalInteractions(
+      userId,
+      cycle.cycleKey,
+    );
     final mergedInteractions = Map<String, NewsSwipeAction>.from(
       localInteractions,
     );
 
-    // Fetch remote per-user interactions (gracefully falls back to local cache
-    // if the table has not been migrated yet or network is spotty).
+    // Fetch remote per-user interactions recorded during the active 8:00 AM cycle.
     try {
       final interactionRows = await client
           .from('user_news_interactions')
-          .select('article_id, action')
+          .select('article_id, action, created_at')
           .eq('user_id', userId)
+          .gte('created_at', cycle.cycleStartUtc.toIso8601String())
           .timeout(const Duration(seconds: 6));
 
       for (final row in interactionRows) {
@@ -164,16 +310,17 @@ class NewsService {
           mergedInteractions[articleId] = action;
         }
       }
-      await _saveLocalInteractions(userId, mergedInteractions);
+      await _saveLocalInteractions(userId, cycle.cycleKey, mergedInteractions);
     } catch (e) {
       debugPrint('user_news_interactions select note: $e');
     }
 
-    // Fetch latest articles ordered by published_date desc, then created_at desc.
+    // Fetch only the articles scraped for the active 8:00 AM Eastern cycle.
     final rows = await client
         .from('news_articles')
         .select()
-        .order('published_date', ascending: false, nullsFirst: false)
+        .gte('created_at', cycle.batchWindowStartUtc.toIso8601String())
+        .lt('created_at', cycle.batchWindowEndUtc.toIso8601String())
         .order('created_at', ascending: false)
         .limit(limit)
         .timeout(const Duration(seconds: 8));
@@ -190,10 +337,13 @@ class NewsService {
     return partitionArticles(
       articles: articles,
       interactions: mergedInteractions,
+      cycleKey: cycle.cycleKey,
+      nextResetUtc: cycle.nextResetUtc,
     );
   }
 
-  /// Persists a user's swipe action locally and in Supabase `user_news_interactions`.
+  /// Persists a user's swipe action locally (for the current 8:00 AM cycle)
+  /// and in Supabase `user_news_interactions`.
   static Future<void> recordSwipe({
     required NewsArticleModel article,
     required NewsSwipeAction action,
@@ -201,9 +351,10 @@ class NewsService {
     final userId = _currentUserId();
     if (userId == null) return;
 
-    final interactions = await _loadLocalInteractions(userId);
+    final cycle = currentBriefingCycle();
+    final interactions = await _loadLocalInteractions(userId, cycle.cycleKey);
     interactions[article.id] = action;
-    await _saveLocalInteractions(userId, interactions);
+    await _saveLocalInteractions(userId, cycle.cycleKey, interactions);
 
     try {
       Posthog().capture(
@@ -213,6 +364,7 @@ class NewsService {
         properties: {
           'article_id': article.id,
           'source': article.displaySource,
+          'cycle_key': cycle.cycleKey,
         },
       );
     } catch (_) {}
@@ -225,6 +377,7 @@ class NewsService {
               'user_id': userId,
               'article_id': article.id,
               'action': action.value,
+              'created_at': DateTime.now().toUtc().toIso8601String(),
             },
             onConflict: 'user_id,article_id',
           )
@@ -234,14 +387,15 @@ class NewsService {
     }
   }
 
-  /// Removes a previous swipe interaction (used for Undo).
+  /// Removes a previous swipe interaction.
   static Future<void> undoSwipe(String articleId) async {
     final userId = _currentUserId();
     if (userId == null) return;
 
-    final interactions = await _loadLocalInteractions(userId);
+    final cycle = currentBriefingCycle();
+    final interactions = await _loadLocalInteractions(userId, cycle.cycleKey);
     interactions.remove(articleId);
-    await _saveLocalInteractions(userId, interactions);
+    await _saveLocalInteractions(userId, cycle.cycleKey, interactions);
 
     try {
       await Supabase.instance.client

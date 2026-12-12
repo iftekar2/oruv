@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
@@ -9,14 +10,16 @@ import 'package:oruv/components/home/news/news_flashcard.dart';
 import 'package:oruv/services/news_service.dart';
 
 class NewsPage extends StatefulWidget {
-  const NewsPage({super.key});
+  final bool isActiveTab;
+
+  const NewsPage({super.key, this.isActiveTab = false});
 
   @override
   State<NewsPage> createState() => _NewsPageState();
 }
 
 class _NewsPageState extends State<NewsPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const Color _inkPrimary = Color(0xFF1B1B1D);
   static const Color _inkSecondary = Color(0xFF6E6A6E);
   static const Color _borderColor = Color(0xFFECE8E4);
@@ -26,6 +29,12 @@ class _NewsPageState extends State<NewsPage>
 
   List<NewsArticleModel> _deck = [];
   List<NewsArticleModel> _savedArticles = [];
+  String _activeCycleKey = '';
+  int _totalFetchedInCycle = 0;
+
+  Timer? _morningResetTimer;
+  Timer? _scraperArrivalPollTimer;
+  int _scraperPollAttempts = 0;
 
   bool _isLoading = true;
   String? _errorMessage;
@@ -64,37 +73,129 @@ class _NewsPageState extends State<NewsPage>
       }
     });
 
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleMorningResetTimer();
     _loadNews();
   }
 
   @override
+  void didUpdateWidget(covariant NewsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActiveTab && !oldWidget.isActiveTab) {
+      _checkMorningCycleOrPendingBatch();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _scheduleMorningResetTimer();
+      _checkMorningCycleOrPendingBatch();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _morningResetTimer?.cancel();
+    _scraperArrivalPollTimer?.cancel();
     _cardAnimController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadNews() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
+  void _scheduleMorningResetTimer([DateTime? targetResetUtc]) {
+    _morningResetTimer?.cancel();
+    final nextReset =
+        targetResetUtc ?? NewsService.currentBriefingCycle().nextResetUtc;
+    final delay = nextReset.difference(DateTime.now().toUtc());
+    final safeDelay = delay.isNegative
+        ? const Duration(seconds: 1)
+        : delay + const Duration(seconds: 1);
+
+    _morningResetTimer = Timer(safeDelay, () {
+      if (!mounted) return;
+      _handleMorningReset();
     });
+  }
+
+  Future<void> _handleMorningReset() async {
+    if (!mounted) return;
+    setState(() {
+      _deck = [];
+      _savedArticles = [];
+      _totalFetchedInCycle = 0;
+      _dragOffset = Offset.zero;
+      _isAnimatingOut = false;
+    });
+
+    await _loadNews();
+    if (!mounted) return;
+    _scheduleMorningResetTimer();
+
+    // If the 8:00 AM scraper takes a moment to finish inserting rows, poll
+    // quietly for up to ~2 minutes until the morning batch arrives.
+    if (_totalFetchedInCycle == 0) {
+      _startScraperArrivalPolling();
+    }
+  }
+
+  void _startScraperArrivalPolling() {
+    _scraperArrivalPollTimer?.cancel();
+    _scraperPollAttempts = 0;
+    _scraperArrivalPollTimer = Timer.periodic(const Duration(seconds: 20), (
+      timer,
+    ) async {
+      _scraperPollAttempts++;
+      if (!mounted || _totalFetchedInCycle > 0 || _scraperPollAttempts > 6) {
+        timer.cancel();
+        return;
+      }
+      await _loadNews(showLoadingSpinner: false);
+      if (_totalFetchedInCycle > 0) {
+        timer.cancel();
+      }
+    });
+  }
+
+  void _checkMorningCycleOrPendingBatch() {
+    final currentCycle = NewsService.currentBriefingCycle();
+    if (_activeCycleKey.isNotEmpty && currentCycle.cycleKey != _activeCycleKey) {
+      _handleMorningReset();
+    } else if (!_isLoading && _totalFetchedInCycle == 0) {
+      _loadNews(showLoadingSpinner: false);
+    }
+  }
+
+  Future<void> _loadNews({bool showLoadingSpinner = true}) async {
+    if (showLoadingSpinner) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
 
     try {
       final result = await NewsService.fetchFeed();
       if (!mounted) return;
       setState(() {
+        _activeCycleKey = result.cycleKey;
+        _totalFetchedInCycle = result.totalFetched;
         _deck = List<NewsArticleModel>.from(result.unread);
         _savedArticles = List<NewsArticleModel>.from(result.saved);
         _isLoading = false;
+        _errorMessage = null;
       });
+      _scheduleMorningResetTimer(result.nextResetUtc);
     } catch (e) {
       debugPrint('NewsPage._loadNews error: $e');
       if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _errorMessage =
-            'Could not load today\'s articles. Please check your connection and try again.';
-      });
+      if (showLoadingSpinner) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage =
+              'Could not load today\'s articles. Please check your connection and try again.';
+        });
+      }
     }
   }
 
@@ -334,6 +435,8 @@ class _NewsPageState extends State<NewsPage>
               Text(
                 _isLoading
                     ? 'Loading today\'s stories...'
+                    : _totalFetchedInCycle == 0
+                    ? 'Refreshes daily at 8:00 AM EST'
                     : remainingCount == 0
                     ? 'You\'re all caught up'
                     : '$remainingCount ${remainingCount == 1 ? 'article' : 'articles'} left to review',
@@ -776,41 +879,74 @@ class _NewsPageState extends State<NewsPage>
   }
 
   Widget _buildCaughtUpSavedView() {
-    return RefreshIndicator(
-      color: _emerald,
-      onRefresh: _loadNews,
-      child: _savedArticles.isEmpty
-          ? ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 24,
-                vertical: 48,
+    return Column(
+      children: [
+        Expanded(
+          child: RefreshIndicator(
+            color: _emerald,
+            onRefresh: _loadNews,
+            child: _savedArticles.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 48,
+                    ),
+                    children: [
+                      Text(
+                        _totalFetchedInCycle == 0
+                            ? 'Today\'s 8:00 AM EST briefing hasn\'t arrived yet. Pull down to check again.'
+                            : 'No saved articles from today\'s briefing.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          height: 1.5,
+                          color: _inkSecondary,
+                        ),
+                      ),
+                    ],
+                  )
+                : ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
+                    itemCount: _savedArticles.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (_, index) {
+                      final article = _savedArticles[index];
+                      return _buildSavedArticleTile(
+                        article,
+                        onTap: () => _openArticleReader(article),
+                      );
+                    },
+                  ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 2),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: const [
+              Icon(
+                Icons.schedule_rounded,
+                size: 15,
+                color: _inkSecondary,
               ),
-              children: const [
-                Text(
-                  'Articles you swipe right on will appear here so you can re-read them anytime.',
+              SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Every morning at 8:00 AM EST you\'ll see new articles',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 14.5,
-                    height: 1.5,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
                     color: _inkSecondary,
                   ),
                 ),
-              ],
-            )
-          : ListView.separated(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(0, 4, 0, 24),
-              itemCount: _savedArticles.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (_, index) {
-                final article = _savedArticles[index];
-                return _buildSavedArticleTile(
-                  article,
-                  onTap: () => _openArticleReader(article),
-                );
-              },
-            ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

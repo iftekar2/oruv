@@ -42,7 +42,7 @@ void main() {
     });
 
     test('splits multi-paragraph content cleanly', () {
-      final article = NewsArticleModel(
+      const article = NewsArticleModel(
         id: 'a3',
         title: 'Paragraph Test',
         directUrl: 'https://example.com/p',
@@ -80,20 +80,20 @@ void main() {
 
   group('NewsService.partitionArticles', () {
     test('excludes dismissed articles and separates liked articles', () {
-      final articles = [
-        const NewsArticleModel(
+      const articles = [
+        NewsArticleModel(
           id: '1',
           title: 'Unread One',
           directUrl: 'https://example.com/1',
           content: 'Body 1',
         ),
-        const NewsArticleModel(
+        NewsArticleModel(
           id: '2',
           title: 'Dismissed One',
           directUrl: 'https://example.com/2',
           content: 'Body 2',
         ),
-        const NewsArticleModel(
+        NewsArticleModel(
           id: '3',
           title: 'Liked One',
           directUrl: 'https://example.com/3',
@@ -112,6 +112,40 @@ void main() {
       expect(result.unread.map((a) => a.id).toList(), ['1']);
       expect(result.saved.map((a) => a.id).toList(), ['3']);
       expect(result.totalFetched, 3);
+    });
+  });
+
+  group('NewsService.currentBriefingCycle (8:00 AM Eastern reset)', () {
+    test('stays on previous day cycle before 8:00 AM EST (winter)', () {
+      // Dec 12, 2026 at 7:59 AM EST == 12:59 UTC
+      final pre8AmEst = DateTime.utc(2026, 12, 12, 12, 59);
+      final cycle = NewsService.currentBriefingCycle(now: pre8AmEst);
+
+      expect(cycle.cycleKey, '2026-12-11');
+      expect(cycle.cycleStartUtc, DateTime.utc(2026, 12, 11, 13, 0));
+      expect(cycle.nextResetUtc, DateTime.utc(2026, 12, 12, 13, 0));
+    });
+
+    test('rolls over at 8:00 AM EST sharp (winter)', () {
+      // Dec 12, 2026 at 8:00 AM EST == 13:00 UTC
+      final at8AmEst = DateTime.utc(2026, 12, 12, 13, 0);
+      final cycle = NewsService.currentBriefingCycle(now: at8AmEst);
+
+      expect(cycle.cycleKey, '2026-12-12');
+      expect(cycle.cycleStartUtc, DateTime.utc(2026, 12, 12, 13, 0));
+      expect(cycle.nextResetUtc, DateTime.utc(2026, 12, 13, 13, 0));
+      expect(cycle.batchWindowStartUtc, DateTime.utc(2026, 12, 12, 9, 0));
+      expect(cycle.batchWindowEndUtc, DateTime.utc(2026, 12, 13, 9, 0));
+    });
+
+    test('handles EDT (UTC-4) during summer Daylight Saving Time', () {
+      // Jul 15, 2026 at 8:00 AM EDT == 12:00 UTC
+      final at8AmEdt = DateTime.utc(2026, 7, 15, 12, 0);
+      final cycle = NewsService.currentBriefingCycle(now: at8AmEdt);
+
+      expect(cycle.cycleKey, '2026-07-15');
+      expect(cycle.cycleStartUtc, DateTime.utc(2026, 7, 15, 12, 0));
+      expect(cycle.nextResetUtc, DateTime.utc(2026, 7, 16, 12, 0));
     });
   });
 }

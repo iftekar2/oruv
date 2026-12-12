@@ -622,7 +622,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           timeSavedText: snapshot.projectedTimeText,
           onConnectScreenTime: _handleConnectScreenTime,
         ),
-        const NewsPage(),
+        NewsPage(isActiveTab: _currentTabIndex == 3),
       ],
     );
   }
