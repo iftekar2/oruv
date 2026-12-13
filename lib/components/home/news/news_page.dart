@@ -285,10 +285,6 @@ class _NewsPageState extends State<NewsPage>
         article: swipedArticle,
         action: isRight ? NewsSwipeAction.liked : NewsSwipeAction.dismissed,
       );
-
-      if (isRight) {
-        _openArticleReader(swipedArticle);
-      }
     };
 
     _cardAnimController
@@ -799,11 +795,6 @@ class _NewsPageState extends State<NewsPage>
           onPanStart: _onPanStart,
           onPanUpdate: (details) => _onPanUpdate(details, cardWidth),
           onPanEnd: (details) => _onPanEnd(details, cardWidth),
-          onTap: () {
-            if (!_isAnimatingOut) {
-              _animateSwipeOut(isRight: true, cardWidth: cardWidth);
-            }
-          },
           child: Transform.translate(
             offset: _dragOffset,
             child: Transform.rotate(

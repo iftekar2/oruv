@@ -156,7 +156,7 @@ class NewsFlashcard extends StatelessWidget {
               ),
             ),
 
-            // "READ" stamp overlay when dragging right
+            // "SAVE" stamp overlay when dragging right
             if (readOpacity > 0.04)
               Positioned(
                 top: 26,
@@ -178,13 +178,13 @@ class NewsFlashcard extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.menu_book_rounded,
+                            Icons.bookmark_rounded,
                             size: 16,
                             color: Colors.white,
                           ),
                           SizedBox(width: 6),
                           Text(
-                            'READ',
+                            'SAVE',
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
