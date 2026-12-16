@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'app_picker.dart';
 import 'mascot.dart';
 import 'native/shield_engine.dart';
+import 'screen_time_page.dart';
 import 'shield_widgets.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -32,7 +33,13 @@ class StatsSection extends StatelessWidget {
           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(child: _UrgesCard(s: s)),
             const SizedBox(width: 10),
-            Expanded(child: _ScreenTimeCard(s: s)),
+            Expanded(
+              child: Pressable(
+                scale: 0.97,
+                onTap: () => Navigator.of(context).push(waveRoute(const ScreenTimePage())),
+                child: _ScreenTimeCard(s: s),
+              ),
+            ),
           ]),
         ),
       ]),
@@ -301,8 +308,11 @@ class _ScreenTimeCard extends StatelessWidget {
     final maxV = week.isEmpty ? 1 : week.reduce(math.max);
     // A lighter take on Oru's blue.
     const blues = [Color(0xFF6AAEFF), Color(0xFF3D8FF5)];
-    final title = Text('Screen time',
-        style: oText(12.5, c: Colors.white.withValues(alpha: 0.85), w: FontWeight.w900));
+    final title = Row(mainAxisSize: MainAxisSize.min, children: [
+      Text('Screen time',
+          style: oText(12.5, c: Colors.white.withValues(alpha: 0.85), w: FontWeight.w900)),
+      Icon(Icons.chevron_right_rounded, size: 16, color: Colors.white.withValues(alpha: 0.85)),
+    ]);
     if (ShieldEngine.i.supported && s.live) {
       // iOS only shows usage inside its report extension, so the number and
       // bars are a native view. Like the app icons, it would draw over a
@@ -321,7 +331,8 @@ class _ScreenTimeCard extends StatelessWidget {
                 ? Text('Allow Screen Time in settings to see it here',
                     style: oText(11.5, c: Colors.white.withValues(alpha: 0.9), w: FontWeight.w700, h: 1.25))
                 : front
-                    ? const UiKitView(viewType: 'oruv/screen_time_card')
+                    // Taps go to the card (which opens the full page), not the report.
+                    ? const IgnorePointer(child: UiKitView(viewType: 'oruv/screen_time_card'))
                     : const SizedBox.shrink(),
           ),
         ]),

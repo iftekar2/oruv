@@ -83,3 +83,12 @@ replace mocks with Screen Time APIs.
 - Tapping a shield opens `showShieldEditor` (home_sections.dart): name, preset or custom start/end (Cupertino wheel), day toggles, apps (draft selection), strict, color, delete. Strict shields mid-window only allow adding apps.
 - No colored glow on PillButton/cards; all-caps labels changed to sentence case.
 - Native: `notifStatus` / `requestNotifs` on the `oruv/shields` channel. Notifications themselves are still not scheduled.
+
+## Screen time page (2026-12-16)
+Tapping home's Screen time card opens `screen_time_page.dart`: Today (hourly) / This week (daily) switch,
+total or daily average, chart, pickups / first pickup / notifications, "What stands out" lines,
+Most used apps (time, bar, times opened), By category. On iPhone the body is the report extension's
+`OruvScreenTimeDetailReport.swift` (context `OruvScreenTimeDetail`) hosted by the `oruv/screen_time_detail`
+platform view (arg `range`: today|week); usage data can't leave the extension. The preview draws the
+same layout from sample data (`_MockBody`). Not possible: blocking an app straight from this page
+(app tokens can't leave the extension).

@@ -17,5 +17,8 @@ struct ScreenTimeReportExtension: DeviceActivityReportExtension {
         OruvHomeCardReport { configuration in
             OruvHomeCardView(configuration: configuration)
         }
+        OruvScreenTimeDetailReport { configuration in
+            OruvScreenTimeDetailView(configuration: configuration)
+        }
     }
 }

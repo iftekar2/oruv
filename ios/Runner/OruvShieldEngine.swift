@@ -31,6 +31,7 @@ final class OruvShieldEngine: NSObject {
     if let registrar = controller.registrar(forPlugin: "OruvTokenIcon") {
       registrar.register(TokenIconFactory(), withId: "oruv/token_icon")
       registrar.register(ScreenTimeCardFactory(), withId: "oruv/screen_time_card")
+      registrar.register(ScreenTimeDetailFactory(), withId: "oruv/screen_time_detail")
     }
   }
 
@@ -403,6 +404,60 @@ private final class ScreenTimeCardPlatformView: NSObject, FlutterPlatformView {
 private final class ScreenTimeCardFactory: NSObject, FlutterPlatformViewFactory {
   func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
     ScreenTimeCardPlatformView(frame: frame)
+  }
+}
+
+/// The Screen time page's body: hourly today, or daily for the last 7 days,
+/// with the apps and categories behind it. Drawn by the report extension.
+@available(iOS 16.0, *)
+private struct ScreenTimeDetailView: View {
+  let week: Bool
+
+  var filter: DeviceActivityFilter {
+    let cal = Calendar.current
+    let today = cal.startOfDay(for: Date())
+    let end = cal.date(byAdding: .day, value: 1, to: today) ?? Date()
+    if week {
+      let start = cal.date(byAdding: .day, value: -6, to: today) ?? today
+      return DeviceActivityFilter(
+        segment: .daily(during: DateInterval(start: start, end: end)),
+        users: .all,
+        devices: .init([.iPhone]))
+    }
+    return DeviceActivityFilter(
+      segment: .hourly(during: DateInterval(start: today, end: end)),
+      users: .all,
+      devices: .init([.iPhone]))
+  }
+
+  var body: some View {
+    DeviceActivityReport(DeviceActivityReport.Context("OruvScreenTimeDetail"), filter: filter)
+      .background(Color.clear)
+  }
+}
+
+@available(iOS 16.0, *)
+private final class ScreenTimeDetailPlatformView: NSObject, FlutterPlatformView {
+  private let host: UIHostingController<ScreenTimeDetailView>
+
+  init(frame: CGRect, args: Any?) {
+    let week = ((args as? [String: Any])?["range"] as? String) == "week"
+    host = UIHostingController(rootView: ScreenTimeDetailView(week: week))
+    host.view.frame = frame
+    host.view.backgroundColor = .clear
+    host.view.isOpaque = false
+    super.init()
+  }
+
+  func view() -> UIView { host.view }
+}
+
+@available(iOS 16.0, *)
+private final class ScreenTimeDetailFactory: NSObject, FlutterPlatformViewFactory {
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol { FlutterStandardMessageCodec.sharedInstance() }
+
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    ScreenTimeDetailPlatformView(frame: frame, args: args)
   }
 }
 
