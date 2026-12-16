@@ -1,0 +1,85 @@
+# Oruv redesign: handoff notes
+
+Last updated: 2026-12-16. Nothing here is committed yet.
+
+## What this is
+A Waterllama-style redesign of Oruv (an app **blocker**, not an activity logger), built as real Flutter
+code in `lib/redesign/`, tested through a separate **web preview** with mock data. The existing app
+screens and `lib/main.dart` are untouched.
+
+## Run the preview
+```bash
+flutter build web -t lib/redesign/preview_main.dart -o /private/tmp/claude-501/s/382510283889/scratchpad/preview_web --release --no-tree-shake-icons --pwa-strategy=none
+```
+Served on http://localhost:8643 by the `oruv-redesign-preview` entry in `.claude/launch.json`
+(python http.server). If the scratchpad folder is gone, build to any folder outside `Documents`
+and point launch.json at it (macOS blocks running scripts from inside Documents).
+The left panel has "Jump to" buttons for every screen and "Simulate" buttons (open a blocked app,
+fast-forward 10 min).
+
+## Files
+- `theme.dart`: colors (`OC`), `oText()`, `fmtMin()`
+- `mascot.dart`: Oru, drawn in code (poses, faces, liquid fill layers, `highlight` band)
+- `state.dart`: `OruvState.i` singleton. Shields (unique colors from `shieldPalette`), sessions,
+  block logs, urges per app, challenges, settings, sample data (`loadSample`, `loadActive`)
+- `widgets.dart`: shared motion helpers (Pressable, Enter, Confetti, waveRoute, RollText, ...)
+- `shield_widgets.dart`: home stage (orbiting apps, ring, tap-Oru bubble), HoldButton,
+  start-shield sheet, Segments, OSwitch, blocked-app screen
+- `app_picker.dart`: app picker sheet, AppStack
+- `home.dart`: home page and celebration page
+- `home_sections.dart`: stats cards, scheduled shield cards, create-shield sheet
+- `challenges.dart`: 10-day challenge cards and detail page
+- `settings.dart`: settings page
+- `onboarding/intro_pages.dart`: splash, "Your first shield", Smart Shields + permission
+- `onboarding/goal_pages.dart`: goal, feel your best, analyzing, save progress
+- `preview_main.dart`: web preview shell
+
+## Key decisions (from the user's feedback)
+- Home is blocking-first. Each block of time belongs to a **shield**, and each shield has its own color
+  on Oru. New shields can only pick unused colors. Tap Oru to see a band's shield and time.
+- Coloring by app was dropped: overlapping blocked time, and iOS may not expose app identity.
+- Removed by request: blocklist card on home, "Today's tips", text under the countdown,
+  "Tap Oru…" hint, the old focus-time logging card.
+- Strict mode: can add apps mid-shield, can't remove; no breaks; 3-second hold to end.
+- Edit apps mid-shield: tap the green "Shield on" pill at the top of home.
+- Settings: "Your shields" section removed. The user rejected a colorful version (gradient icon tiles,
+  colored sections, emoji stat chips) as looking AI-generated and sloppy. Current style is deliberately
+  quiet: white cards, plain outline icons in one neutral color, one blue accent, short subtitles,
+  iOS-style "On/Off" status. Keep it restrained.
+
+## Live app (wired 2026-12-16)
+`lib/main.dart` now opens the redesign (`app_root.dart`); the old screens in `lib/components` are
+no longer used. Sign-in is required (user's choice): Apple, Google or email on "Save progress".
+- Database: Supabase **oruv-uat**. `.env` == `.env.uat`; `.env.prod` is prod (`oruv`). Migrations in
+  `supabase/migrations/` (base schema + `..._redesign_shields.sql`), applied to UAT with
+  `supabase db query --linked -f <file>` (folder is linked to oruv-uat). Not applied to prod.
+  Tables: shields, shield_sessions, urges, challenge_runs, challenge_days; profile has goal + settings.
+- Native: `ios/Shared/OruvShieldCore.swift` (copy into targets with `ios/Shared/sync_core.sh`) holds
+  the blocking rules; one FamilyActivitySelection + named ManagedSettingsStore per shield;
+  `reconcile()` decides what's blocked. `Runner/OruvShieldEngine.swift` = `oruv/shields` channel,
+  Apple picker sheet, `oruv/token_icon` view. Extensions rewritten on the same core. Legacy
+  ScreenTimeManager is no longer started; first launch stops old monitors.
+- Dart: `native/shield_engine.dart` (channel), `data/repo.dart` (Supabase), `state.dart`
+  (`live` mode, `loadLive`, `_syncEvents` uploads urges + scheduled windows), `auth.dart`.
+- Not built yet: notifications (before start / on end / daily summary), the screen-time card's real
+  data, deleting shields from the UI, Google/Apple providers on the oruv-uat dashboard.
+
+## Mocked in the web preview only
+App tiles are stand-ins (the real app uses Apple's FamilyActivityPicker). The blocked screen
+stands in for the iOS Shield extension. Sign-in, notifications and links are placeholders. Challenge
+days complete through a "Preview: complete today" button.
+
+## Not yet tested by hand
+Hold-to-end and the break flow (they need a long press, which the browser tool can't do).
+
+## Next
+Waiting on the user's feedback on the latest round: first-shield onboarding, settings page,
+the clearer Oru while a shield runs. Later: wire `lib/redesign` into the real app (`main.dart`),
+replace mocks with Screen Time APIs.
+
+## Round 2 fixes from phone testing (2026-12-16)
+- Onboarding: Splash → NamePage (required) → PermissionsPage (Screen Time + notifications, `onboarding/setup_pages.dart`) → FirstFocus. FirstFocus shows real logos (SVG in `Apps`/`_Logos`) and "Choose your own apps" (picks into native selection `onboarding`, copied to the Quick shield after sign-up via `adoptOnboardingApps`).
+- Home reflects running scheduled shields: `activeScheduled` / `guardShield` / `guardEnds` in state; pill, stage dome and main button use them. Home polls `checkWindows()` every 10s.
+- Tapping a shield opens `showShieldEditor` (home_sections.dart): name, preset or custom start/end (Cupertino wheel), day toggles, apps (draft selection), strict, color, delete. Strict shields mid-window only allow adding apps.
+- No colored glow on PillButton/cards; all-caps labels changed to sentence case.
+- Native: `notifStatus` / `requestNotifs` on the `oruv/shields` channel. Notifications themselves are still not scheduled.

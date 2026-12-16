@@ -1862,8 +1862,8 @@ class AnchorTimeSavedFactory: NSObject, FlutterPlatformViewFactory {
     super.applicationDidBecomeActive(application)
     #if canImport(FamilyControls)
     if #available(iOS 16.0, *) {
-      ScreenTimeManager.shared.checkMindfulBreakExpiry()
-      ScreenTimeManager.shared.evaluateCurrentShieldState()
+      // The redesign's engine owns blocking now (see OruvShieldEngine.swift).
+      OruvShieldEngine.shared.didBecomeActive()
     }
     #endif
   }
@@ -1896,7 +1896,9 @@ class AnchorTimeSavedFactory: NSObject, FlutterPlatformViewFactory {
 
       #if canImport(FamilyControls)
       if #available(iOS 16.0, *) {
-        ScreenTimeManager.shared.methodChannel = screenTimeChannel
+        // The legacy ScreenTimeManager is no longer started; it would
+        // re-register the old app's schedules. OruvShieldEngine replaces it.
+        OruvShieldEngine.shared.attach(to: controller)
       }
       if let registrar = controller.registrar(forPlugin: "OruvFamilyActivityPicker") {
         let pickerFactory = FamilyActivityPickerFactory(messenger: registrar.messenger())

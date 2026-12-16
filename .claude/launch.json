@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "oruv-redesign-preview",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "8643", "-d", "/private/tmp/claude-501/s/382510283889/scratchpad/preview_web"],
+      "port": 8643
+    }
+  ]
+}

@@ -2,264 +2,85 @@ import ManagedSettings
 import ManagedSettingsUI
 import UIKit
 
+/// Oru's shield screen. Shows which shield is on and until when, in that
+/// shield's color. This extension may only read the app group.
 class ShieldConfigurationExtension: ShieldConfigurationDataSource {
-    private let appGroupId = "group.app.iftekarhossain.oruv"
+  private let ink = UIColor(red: 0.106, green: 0.141, blue: 0.2, alpha: 1)  // #1B2433
+  private let inkSoft = UIColor(red: 0.306, green: 0.353, blue: 0.42, alpha: 1)  // #4E5A6B
 
-    private var sharedDefaults: UserDefaults? {
-        UserDefaults(suiteName: appGroupId)
+  private var logo: UIImage? {
+    let bundle = Bundle(for: ShieldConfigurationExtension.self)
+    guard let source = UIImage(named: "AppLogo", in: bundle, compatibleWith: nil) else {
+      return UIImage(systemName: "shield.fill")
     }
-
-    private var appLogoImage: UIImage? {
-        let bundle = Bundle(for: ShieldConfigurationExtension.self)
-        let rawImage: UIImage? = {
-            if let image = UIImage(named: "AppLogo", in: bundle, compatibleWith: nil) {
-                return image
-            }
-            if let path = bundle.path(forResource: "AppLogo", ofType: "png"),
-               let image = UIImage(contentsOfFile: path) {
-                return image
-            }
-            return nil
-        }()
-
-        guard let source = rawImage else {
-            return UIImage(systemName: "shield.fill")
-        }
-
-        // Render with smooth rounded corners so the icon doesn't appear as a sharp square
-        let size = source.size
-        let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { _ in
-            let rect = CGRect(origin: .zero, size: size)
-            let radius = min(size.width, size.height) * 0.22
-            UIBezierPath(roundedRect: rect, cornerRadius: radius).addClip()
-            source.draw(in: rect)
-        }
+    let size = source.size
+    return UIGraphicsImageRenderer(size: size).image { _ in
+      let rect = CGRect(origin: .zero, size: size)
+      UIBezierPath(roundedRect: rect, cornerRadius: min(size.width, size.height) * 0.22).addClip()
+      source.draw(in: rect)
     }
+  }
 
-    /// Converts digits and h/m units into Unicode Mathematical Bold Serif glyphs (e.g. 2h 15m -> 𝟐𝐡 𝟏𝟓𝐦)
-    /// so the metric numbers stand out boldly above each label inside ShieldConfiguration.Label.
-    private func boldSerifMetric(_ text: String) -> String {
-        let map: [Character: String] = [
-            "0": "𝟎", "1": "𝟏", "2": "𝟐", "3": "𝟑", "4": "𝟒",
-            "5": "𝟓", "6": "𝟔", "7": "𝟕", "8": "𝟖", "9": "𝟗",
-            "h": "𝐡", "m": "𝐦", "X": "𝐗", "x": "𝐱", " ": "\u{00A0}"
-        ]
-        return text.map { map[$0] ?? String($0) }.joined()
-    }
+  private func color(_ argb: UInt32) -> UIColor {
+    UIColor(
+      red: CGFloat((argb >> 16) & 0xFF) / 255,
+      green: CGFloat((argb >> 8) & 0xFF) / 255,
+      blue: CGFloat(argb & 0xFF) / 255,
+      alpha: 1)
+  }
 
-    /// Persists the known app name and token mapping to the shared App Group container
-    /// so ShieldActionExtension and the main Flutter app can immediately resolve the app name.
-    private func recordKnownAppName(_ name: String, for tokenKey: String?) {
-        guard !name.isEmpty, name != "This app", name != "This website" else { return }
+  private func time(_ d: Date) -> String {
+    let f = DateFormatter()
+    f.timeStyle = .short
+    f.dateStyle = .none
+    return f.string(from: d)
+  }
 
-        let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroupId
-        )
-        let namesURL = containerURL?.appendingPathComponent("app_names.json")
-        let fileURL = containerURL?.appendingPathComponent("blocked_attempts.json")
+  /// When the shield blocking this app will lift, if we know.
+  private func until(for shield: OruvCore.ShieldSpec?) -> Date? {
+    let now = Date()
+    if let s = OruvCore.loadRuntime().session, now < s.end, s.shieldId == shield?.id { return s.end }
+    guard let sh = shield, sh.isScheduled, let e = sh.endMinute else { return nil }
+    let cal = Calendar.current
+    var end = cal.date(bySettingHour: e / 60, minute: e % 60, second: 0, of: now) ?? now
+    if end <= now { end = cal.date(byAdding: .day, value: 1, to: end) ?? end }
+    return end
+  }
 
-        // 1. Update app_names.json
-        var namesDict: [String: String] = [:]
-        if let namesURL = namesURL,
-           let data = try? Data(contentsOf: namesURL),
-           let saved = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
-            namesDict = saved
-        }
-        if let key = tokenKey {
-            namesDict[key] = name
-        }
-        namesDict["last"] = name
-        if let namesURL = namesURL,
-           let data = try? JSONSerialization.data(withJSONObject: namesDict, options: []) {
-            try? data.write(to: namesURL, options: .atomic)
-        }
+  private func make(name: String, token: ApplicationToken?) -> ShieldConfiguration {
+    let shield = OruvCore.shieldBlocking(app: token)
+    let tint = shield.map { color($0.color) } ?? UIColor(red: 0.071, green: 0.451, blue: 0.922, alpha: 1)
+    let title = shield.map { "\($0.name) is on" } ?? "Oru is guarding this"
+    var subtitle = "\(name) is locked"
+    if let u = until(for: shield) { subtitle += " until \(time(u))" }
+    subtitle += ".\nTake a breath. You’ve got this."
 
-        // 2. Update blocked_attempts.json if it exists
-        if let fileURL = fileURL,
-           let data = try? Data(contentsOf: fileURL),
-           var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            var tokenNames = (json["tokenNames"] as? [String: String]) ?? [:]
-            if let key = tokenKey {
-                tokenNames[key] = name
-            }
-            json["tokenNames"] = tokenNames
-            if let updatedData = try? JSONSerialization.data(withJSONObject: json, options: []) {
-                try? updatedData.write(to: fileURL, options: .atomic)
-            }
-        }
+    let offerPass = OruvCore.canOfferPass()
+    return ShieldConfiguration(
+      backgroundBlurStyle: .systemUltraThinMaterialLight,
+      backgroundColor: .white,
+      icon: logo,
+      title: .init(text: title, color: ink),
+      subtitle: .init(text: subtitle, color: inkSoft),
+      primaryButtonLabel: .init(text: "Close app", color: .white),
+      primaryButtonBackgroundColor: tint,
+      secondaryButtonLabel: offerPass ? .init(text: "Open for 1 minute", color: inkSoft) : nil
+    )
+  }
 
-        // 3. Update UserDefaults suite
-        sharedDefaults?.set(name, forKey: "oruv_last_shielded_app_name")
-        var userDefaultsNames = (sharedDefaults?.dictionary(forKey: "oruv_blocked_token_names") as? [String: String]) ?? [:]
-        if let key = tokenKey {
-            userDefaultsNames[key] = name
-        }
-        sharedDefaults?.set(userDefaultsNames, forKey: "oruv_blocked_token_names")
-        sharedDefaults?.synchronize()
-    }
+  override func configuration(shielding application: Application) -> ShieldConfiguration {
+    make(name: application.localizedDisplayName ?? "This app", token: application.token)
+  }
 
-    /// Reads confirmed blocked attempts written by `ShieldActionExtension` in the shared App Group,
-    /// and returns the blocked count for THIS specific app (+1 for the active shield presentation).
-    private func resolveThisAppBlockedCount(
-        for entityName: String,
-        tokenKey: String?
-    ) -> (appName: String, count: Int) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let todayStr = formatter.string(from: Date())
+  override func configuration(shielding application: Application, in category: ActivityCategory) -> ShieldConfiguration {
+    make(name: application.localizedDisplayName ?? "This app", token: application.token)
+  }
 
-        let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroupId
-        )
-        let fileURL = containerURL?.appendingPathComponent("blocked_attempts.json")
+  override func configuration(shielding webDomain: WebDomain) -> ShieldConfiguration {
+    make(name: webDomain.domain ?? "This website", token: nil)
+  }
 
-        var tokenCounts: [String: Int] = [:]
-
-        if let fileURL = fileURL,
-           let data = try? Data(contentsOf: fileURL),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           (json["date"] as? String) == todayStr {
-            tokenCounts = (json["tokenCounts"] as? [String: Int]) ?? [:]
-        } else if sharedDefaults?.string(forKey: "oruv_blocked_attempts_date") == todayStr {
-            tokenCounts = (sharedDefaults?.dictionary(forKey: "oruv_blocked_token_counts") as? [String: Int]) ?? [:]
-        }
-
-        let currentKey = tokenKey ?? "name:\(entityName)"
-        let confirmedCount = tokenCounts[currentKey]
-            ?? (tokenKey != nil ? tokenCounts["name:\(entityName)"] : nil)
-            ?? 0
-        // Add +1 for the shield presentation currently on screen
-        let count = confirmedCount + 1
-
-        return (entityName, count)
-    }
-
-    /// Builds a vertical column layout for the metrics without any divider bars.
-    private func buildMetricsSection(
-        sessionRemaining: String?,
-        projectedTime: String,
-        projectedLabel: String,
-        isSavingTime: Bool,
-        blockedAppName: String,
-        blockedCount: Int
-    ) -> [String] {
-        var lines: [String] = []
-
-        let session = (sessionRemaining?.isEmpty == false) ? sessionRemaining : "2h 15m"
-        if let session = session {
-            lines.append(boldSerifMetric(session))
-            lines.append("Session Remaining")
-            lines.append("")
-        }
-
-        let arrow = isSavingTime ? "↓\u{00A0}" : "↑\u{00A0}"
-        lines.append(arrow + boldSerifMetric(projectedTime))
-        lines.append(projectedLabel)
-
-        if blockedCount > 0 {
-            lines.append("")
-            lines.append(boldSerifMetric("\(blockedCount)X"))
-            lines.append("\(blockedAppName) Blocked")
-        }
-
-        return lines
-    }
-
-    private func createShieldConfiguration(
-        for entityName: String,
-        tokenKey: String?
-    ) -> ShieldConfiguration {
-        let attempt = resolveThisAppBlockedCount(for: entityName, tokenKey: tokenKey)
-
-        // Fetch saved metrics from App Group UserDefaults
-        let rawSession = sharedDefaults?.string(forKey: "oruv_session_remaining")?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sessionRemaining = (rawSession?.isEmpty == false) ? rawSession : "2h 15m"
-
-        let projectedTime = sharedDefaults?.string(forKey: "oruv_projected_time")
-            ?? sharedDefaults?.string(forKey: "oruv_protected_today")
-            ?? "1h 05m"
-        let isSavingTime = sharedDefaults?.object(forKey: "oruv_is_saving_time") as? Bool ?? true
-        let defaultLabel = isSavingTime ? "On Track to Save vs Yesterday" : "Projected Over Yesterday"
-        let projectedLabel = sharedDefaults?.string(forKey: "oruv_projected_label") ?? defaultLabel
-
-        var subtitleLines: [String] = [
-            "\(entityName) is blocked by Oruv to protect your focus.",
-            ""
-        ]
-        subtitleLines.append(
-            contentsOf: buildMetricsSection(
-                sessionRemaining: sessionRemaining,
-                projectedTime: projectedTime,
-                projectedLabel: projectedLabel,
-                isSavingTime: isSavingTime,
-                blockedAppName: attempt.appName,
-                blockedCount: attempt.count
-            )
-        )
-
-        let subtitleText = subtitleLines.joined(separator: "\n")
-
-        return ShieldConfiguration(
-            // Force a light blur style so iOS Dark Mode doesn't turn the shield dark gray behind dark text
-            backgroundBlurStyle: .systemUltraThinMaterialLight,
-            backgroundColor: .white,
-            icon: appLogoImage,
-            title: ShieldConfiguration.Label(
-                text: "Oruv Focus Shield",
-                color: UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1.0)
-            ),
-            subtitle: ShieldConfiguration.Label(
-                text: subtitleText,
-                color: UIColor(red: 0.24, green: 0.22, blue: 0.22, alpha: 1.0)
-            ),
-            primaryButtonLabel: ShieldConfiguration.Label(
-                text: "Got It",
-                color: .white
-            ),
-            primaryButtonBackgroundColor: UIColor(red: 0.114, green: 0.435, blue: 0.345, alpha: 1.0) // Oruv Emerald #1D6F58
-        )
-    }
-
-    override func configuration(shielding application: Application) -> ShieldConfiguration {
-        let name = application.localizedDisplayName ?? "This app"
-        let tokenKey = application.token
-            .flatMap { try? PropertyListEncoder().encode($0) }
-            .map { "app:" + $0.base64EncodedString() }
-        recordKnownAppName(name, for: tokenKey)
-        return createShieldConfiguration(for: name, tokenKey: tokenKey)
-    }
-
-    override func configuration(
-        shielding application: Application,
-        in category: ActivityCategory
-    ) -> ShieldConfiguration {
-        let name = application.localizedDisplayName ?? "This app"
-        let tokenKey = application.token
-            .flatMap { try? PropertyListEncoder().encode($0) }
-            .map { "app:" + $0.base64EncodedString() }
-        recordKnownAppName(name, for: tokenKey)
-        return createShieldConfiguration(for: name, tokenKey: tokenKey)
-    }
-
-    override func configuration(shielding webDomain: WebDomain) -> ShieldConfiguration {
-        let domain = webDomain.domain ?? "This website"
-        let tokenKey = webDomain.token
-            .flatMap { try? PropertyListEncoder().encode($0) }
-            .map { "web:" + $0.base64EncodedString() }
-        recordKnownAppName(domain, for: tokenKey)
-        return createShieldConfiguration(for: domain, tokenKey: tokenKey)
-    }
-
-    override func configuration(
-        shielding webDomain: WebDomain,
-        in category: ActivityCategory
-    ) -> ShieldConfiguration {
-        let domain = webDomain.domain ?? "This website"
-        let tokenKey = webDomain.token
-            .flatMap { try? PropertyListEncoder().encode($0) }
-            .map { "web:" + $0.base64EncodedString() }
-        recordKnownAppName(domain, for: tokenKey)
-        return createShieldConfiguration(for: domain, tokenKey: tokenKey)
-    }
+  override func configuration(shielding webDomain: WebDomain, in category: ActivityCategory) -> ShieldConfiguration {
+    make(name: webDomain.domain ?? "This website", token: nil)
+  }
 }
