@@ -30,6 +30,7 @@ final class OruvShieldEngine: NSObject {
     channel = ch
     if let registrar = controller.registrar(forPlugin: "OruvTokenIcon") {
       registrar.register(TokenIconFactory(), withId: "oruv/token_icon")
+      registrar.register(ScreenTimeCardFactory(), withId: "oruv/screen_time_card")
     }
   }
 
@@ -361,6 +362,50 @@ private final class TokenIconPlatformView: NSObject, FlutterPlatformView {
 }
 
 @available(iOS 16.0, *)
+/// Home's "Screen time" card body: today's total and the last 7 days,
+/// drawn by the report extension (the only place iOS lets that data go).
+@available(iOS 16.0, *)
+private struct ScreenTimeCardView: View {
+  let filter: DeviceActivityFilter = {
+    let cal = Calendar.current
+    let today = cal.startOfDay(for: Date())
+    let start = cal.date(byAdding: .day, value: -6, to: today) ?? today
+    let end = cal.date(byAdding: .day, value: 1, to: today) ?? Date()
+    return DeviceActivityFilter(
+      segment: .daily(during: DateInterval(start: start, end: end)),
+      users: .all,
+      devices: .init([.iPhone]))
+  }()
+
+  var body: some View {
+    DeviceActivityReport(DeviceActivityReport.Context("OruvHomeCard"), filter: filter)
+      .background(Color.clear)
+      .allowsHitTesting(false)
+  }
+}
+
+@available(iOS 16.0, *)
+private final class ScreenTimeCardPlatformView: NSObject, FlutterPlatformView {
+  private let host: UIHostingController<ScreenTimeCardView>
+
+  init(frame: CGRect) {
+    host = UIHostingController(rootView: ScreenTimeCardView())
+    host.view.frame = frame
+    host.view.backgroundColor = .clear
+    host.view.isOpaque = false
+    super.init()
+  }
+
+  func view() -> UIView { host.view }
+}
+
+@available(iOS 16.0, *)
+private final class ScreenTimeCardFactory: NSObject, FlutterPlatformViewFactory {
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    ScreenTimeCardPlatformView(frame: frame)
+  }
+}
+
 private final class TokenIconFactory: NSObject, FlutterPlatformViewFactory {
   func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
     TokenIconPlatformView(frame: frame, args: args)

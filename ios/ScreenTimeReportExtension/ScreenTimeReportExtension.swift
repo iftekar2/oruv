@@ -14,5 +14,8 @@ struct ScreenTimeReportExtension: DeviceActivityReportExtension {
         AnchorTimeSavedReport { configuration in
             AnchorTimeSavedView(configuration: configuration)
         }
+        OruvHomeCardReport { configuration in
+            OruvHomeCardView(configuration: configuration)
+        }
     }
 }

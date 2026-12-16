@@ -299,12 +299,39 @@ class _ScreenTimeCard extends StatelessWidget {
         : ((1 - s.screenTimeMin / s.usualScreenTimeMin) * 100).round();
     final week = s.screenWeek;
     final maxV = week.isEmpty ? 1 : week.reduce(math.max);
+    // A lighter take on Oru's blue.
+    const blues = [Color(0xFF6AAEFF), Color(0xFF3D8FF5)];
+    final title = Text('Screen time',
+        style: oText(12.5, c: Colors.white.withValues(alpha: 0.85), w: FontWeight.w900));
+    if (ShieldEngine.i.supported && s.live) {
+      // iOS only shows usage inside its report extension, so the number and
+      // bars are a native view. Like the app icons, it would draw over a
+      // sheet, so it waits while home is covered.
+      final route = ModalRoute.of(context);
+      final front = route == null || route.isCurrent;
+      return _GradientCard(
+        colors: blues,
+        icon: Icons.phone_iphone_rounded,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          title,
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 96,
+            child: !s.screenTimeAllowed
+                ? Text('Allow Screen Time in settings to see it here',
+                    style: oText(11.5, c: Colors.white.withValues(alpha: 0.9), w: FontWeight.w700, h: 1.25))
+                : front
+                    ? const UiKitView(viewType: 'oruv/screen_time_card')
+                    : const SizedBox.shrink(),
+          ),
+        ]),
+      );
+    }
     return _GradientCard(
-      colors: const [Color(0xFF8B7BFF), Color(0xFF6D4AF0)],
+      colors: blues,
       icon: Icons.phone_iphone_rounded,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Screen time',
-            style: oText(12.5, c: Colors.white.withValues(alpha: 0.85), w: FontWeight.w900)),
+        title,
         const SizedBox(height: 4),
         Text(has ? fmtMin(s.screenTimeMin) : '—',
             style: oText(28, c: Colors.white, w: FontWeight.w900, h: 1.15)),
