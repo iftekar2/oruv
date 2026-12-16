@@ -228,27 +228,34 @@ class _GradientCard extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(children: [
-          // Big faint icon drifting in the corner.
-          Positioned(
-            right: -18,
-            top: -14,
-            child: ClockBuilder(
-              builder: (_, t) => Transform.rotate(
-                angle: -0.3 + math.sin(t * 0.8) * 0.08,
-                child: Icon(icon, size: 96, color: Colors.white.withValues(alpha: 0.16)),
-              ),
+  Widget build(BuildContext context) => Stack(fit: StackFit.passthrough, children: [
+        // Only the background is clipped. The content can hold native views
+        // (app icons, the screen time report), and Flutter clips those with a
+        // mask redrawn every frame; the padding keeps them inside anyway.
+        Positioned.fill(
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
             ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(children: [
+              // Big faint icon drifting in the corner.
+              Positioned(
+                right: -18,
+                top: -14,
+                child: ClockBuilder(
+                  builder: (_, t) => Transform.rotate(
+                    angle: -0.3 + math.sin(t * 0.8) * 0.08,
+                    child: Icon(icon, size: 96, color: Colors.white.withValues(alpha: 0.16)),
+                  ),
+                ),
+              ),
+            ]),
           ),
-          Padding(padding: const EdgeInsets.fromLTRB(16, 16, 14, 14), child: child),
-        ]),
-      );
+        ),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 16, 14, 14), child: child),
+      ]);
 }
 
 class _UrgesCard extends StatelessWidget {
@@ -418,17 +425,25 @@ class ShieldCard extends StatelessWidget {
             color: on ? sch.color : const Color(0xFFF1F4F8),
             borderRadius: BorderRadius.circular(22),
           ),
-          clipBehavior: Clip.antiAlias,
+          // Only the mascot is clipped: the app icons are native views, and a
+          // Flutter clip around those is a mask redrawn every frame.
           child: Stack(children: [
-            Positioned(
-              right: 64,
-              bottom: -46,
-              width: 120,
-              height: 130,
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 300),
-                opacity: on ? 1 : 0.35,
-                child: Mascot(pose: sch.pose, face: sch.face),
+            Positioned.fill(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: Stack(children: [
+                  Positioned(
+                    right: 64,
+                    bottom: -46,
+                    width: 120,
+                    height: 130,
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 300),
+                      opacity: on ? 1 : 0.35,
+                      child: Mascot(pose: sch.pose, face: sch.face),
+                    ),
+                  ),
+                ]),
               ),
             ),
             Padding(

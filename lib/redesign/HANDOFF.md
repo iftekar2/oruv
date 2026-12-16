@@ -95,3 +95,15 @@ It was a Flutter page with an embedded report at first, but scrolling was unreli
 touch to the platform view) and slow, so don't embed it again. `screen_time_page.dart` is now only the web
 preview's stand-in (sample data) and the "allow Screen Time" note. App tokens can't leave the extension,
 so "block this app" from this page isn't possible.
+
+## Home performance with native views (2026-12-16)
+Home lagged after the Screen time card got its native report. Rules now in place, keep them:
+- Every UIHostingController used as a platform view sets `safeAreaRegions = []` (and the SwiftUI view
+  `.ignoresSafeArea()`); otherwise scrolling past the notch / home bar re-lays it out every frame, and a
+  report view then makes the extension redraw.
+- No Flutter clip (ClipRRect, clipBehavior) around a native view: Flutter clips those with a mask redrawn
+  every frame. Token icons are rounded natively (`radius` creation param); `_GradientCard` and `ShieldCard`
+  clip only their background / mascot layer.
+- Never paint Flutter content over a native view (each overlap is an extra layer every frame). App icon
+  badges (lock, count) are drawn natively by `oruv/token_icon` (params `pad`, `size`, `locked`, `badge`);
+  `AppStack` with real tokens is one `oruv/token_stack` view (icons, rings, "+N" chip).

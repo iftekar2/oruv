@@ -24,12 +24,46 @@ class AppStack extends StatelessWidget {
     final extra = apps.length - shown.length;
     final step = size * 0.68;
     final count = shown.length + (extra > 0 ? 1 : 0);
+    final width = count == 0 ? 0.0 : size + step * (count - 1) + 4;
+    // Real app icons: the whole row is one native view. Separate icons would
+    // each have Flutter's ring painted over the previous one, and anything
+    // Flutter paints over a native view costs an extra layer every frame.
+    final route = ModalRoute.of(context);
+    if (shown.isNotEmpty &&
+        shown.every((a) => a.token != null) &&
+        ShieldEngine.i.supported &&
+        (route == null || route.isCurrent)) {
+      return AnimatedSize(
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: width,
+          height: size + 4,
+          child: IgnorePointer(
+            child: UiKitView(
+              key: ValueKey('stack-${shown.map((a) => a.token.hashCode).join(',')}-$extra-$size-${ring.toARGB32()}'),
+              viewType: 'oruv/token_stack',
+              creationParams: {
+                'tokens': [for (final a in shown) a.token],
+                'categories': [for (final a in shown) a.isCategory],
+                'size': size,
+                'step': step,
+                'ring': ring.toARGB32(),
+                'extra': extra,
+              },
+              creationParamsCodec: const StandardMessageCodec(),
+            ),
+          ),
+        ),
+      );
+    }
     return AnimatedSize(
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOutCubic,
       alignment: Alignment.centerLeft,
       child: SizedBox(
-        width: count == 0 ? 0 : size + step * (count - 1) + 4,
+        width: width,
         height: size + 4,
         child: Stack(children: [
           for (var i = 0; i < shown.length; i++)

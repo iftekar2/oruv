@@ -30,6 +30,7 @@ final class OruvShieldEngine: NSObject {
     channel = ch
     if let registrar = controller.registrar(forPlugin: "OruvTokenIcon") {
       registrar.register(TokenIconFactory(), withId: "oruv/token_icon")
+      registrar.register(TokenStackFactory(), withId: "oruv/token_stack")
       registrar.register(ScreenTimeCardFactory(), withId: "oruv/screen_time_card")
     }
   }
@@ -359,15 +360,160 @@ private struct TokenIconView: View {
   }
 }
 
+private extension Color {
+  init(argb: Int) {
+    self.init(.sRGB,
+              red: Double((argb >> 16) & 0xFF) / 255,
+              green: Double((argb >> 8) & 0xFF) / 255,
+              blue: Double(argb & 0xFF) / 255,
+              opacity: Double((argb >> 24) & 0xFF) / 255)
+  }
+  static let oruvInk = Color(argb: 0xFF1B2433)
+}
+
+/// One app icon plus its lock / count badges. The badges are drawn here, not
+/// by Flutter: anything Flutter paints over a native view needs an extra
+/// layer every frame, which made home stutter. `pad` is the room around the
+/// icon (the view is that much larger on every side) for the badges.
+@available(iOS 16.0, *)
+private struct TokenTileView: View {
+  let token: String
+  let isCategory: Bool
+  let size: CGFloat
+  let radius: CGFloat
+  let pad: CGFloat
+  let locked: Bool
+  let badge: Int?
+  @State private var shown = false
+
+  var body: some View {
+    ZStack {
+      TokenIconView(token: token, isCategory: isCategory)
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+      if locked {
+        Circle()
+          .fill(Color.oruvInk)
+          .overlay(Image(systemName: "lock.fill")
+            .font(.system(size: size * 0.2, weight: .bold))
+            .foregroundColor(.white))
+          .overlay(Circle().stroke(Color.white, lineWidth: 2))
+          .frame(width: size * 0.48, height: size * 0.48)
+          .scaleEffect(shown ? 1 : 0)
+          .padding(.trailing, pad - size * 0.14)
+          .padding(.bottom, pad - size * 0.14)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+      } else if let badge {
+        Text("\(badge)")
+          .font(.system(size: 10, weight: .black, design: .rounded))
+          .foregroundColor(.white)
+          .padding(.horizontal, 5)
+          .padding(.vertical, 1)
+          .background(Capsule().fill(Color(argb: 0xFFFF3B30)))
+          .overlay(Capsule().stroke(Color.white, lineWidth: 1.5))
+          .fixedSize()
+          .scaleEffect(shown ? 1 : 0)
+          .padding(.trailing, pad - size * 0.12)
+          .padding(.top, pad - size * 0.12)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+      }
+    }
+    .frame(width: size + pad * 2, height: size + pad * 2)
+    .ignoresSafeArea()
+    .onAppear {
+      withAnimation(.spring(response: 0.45, dampingFraction: 0.55)) { shown = true }
+    }
+  }
+}
+
 @available(iOS 16.0, *)
 private final class TokenIconPlatformView: NSObject, FlutterPlatformView {
-  private let host: UIHostingController<TokenIconView>
+  private let host: UIViewController
 
   init(frame: CGRect, args: Any?) {
     let p = args as? [String: Any] ?? [:]
-    host = UIHostingController(rootView: TokenIconView(
-      token: p["token"] as? String ?? "",
-      isCategory: p["category"] as? Bool ?? false))
+    let token = p["token"] as? String ?? ""
+    let isCategory = p["category"] as? Bool ?? false
+    let pad = CGFloat(p["pad"] as? Double ?? 0)
+    let radius = CGFloat(p["radius"] as? Double ?? 0)
+    if pad > 0 {
+      host = UIHostingController(rootView: TokenTileView(
+        token: token, isCategory: isCategory,
+        size: CGFloat(p["size"] as? Double ?? 30), radius: radius, pad: pad,
+        locked: p["locked"] as? Bool ?? false, badge: p["badge"] as? Int))
+    } else {
+      let h = UIHostingController(rootView: TokenIconView(token: token, isCategory: isCategory))
+      // Rounded here rather than with a Flutter clip: Flutter clips native
+      // views with a mask it redraws every frame, which adds up across home.
+      if radius > 0 {
+        h.view.layer.cornerRadius = radius
+        h.view.layer.cornerCurve = .continuous
+        h.view.layer.masksToBounds = true
+      }
+      host = h
+    }
+    if #available(iOS 16.4, *) { (host as? UIHostingController<TokenTileView>)?.safeAreaRegions = [] }
+    if #available(iOS 16.4, *) { (host as? UIHostingController<TokenIconView>)?.safeAreaRegions = [] }
+    host.view.frame = frame
+    host.view.backgroundColor = .clear
+    host.view.isUserInteractionEnabled = false
+    super.init()
+  }
+
+  func view() -> UIView { host.view }
+}
+
+/// A row of overlapping app icons with rings (Flutter's AppStack) as one
+/// native view, so Flutter never draws a ring over a native icon.
+@available(iOS 16.0, *)
+private struct TokenStackView: View {
+  let tokens: [String]
+  let categories: [Bool]
+  let size: CGFloat
+  let step: CGFloat
+  let ring: Color
+  let extra: Int
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      ForEach(Array(tokens.enumerated()), id: \.offset) { i, t in
+        TokenIconView(token: t, isCategory: i < categories.count && categories[i])
+          .frame(width: size, height: size)
+          .clipShape(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+          .padding(2)
+          .background(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(ring))
+          .offset(x: CGFloat(i) * step)
+      }
+      if extra > 0 {
+        Text("+\(extra)")
+          .font(.system(size: size * 0.38, weight: .black, design: .rounded))
+          .foregroundColor(Color(argb: 0xFF4E5A6B))
+          .frame(width: size + 4, height: size + 4)
+          .background(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(Color(argb: 0xFFE9EEF5)))
+          .overlay(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).stroke(ring, lineWidth: 2))
+          .offset(x: CGFloat(tokens.count) * step)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .ignoresSafeArea()
+  }
+}
+
+@available(iOS 16.0, *)
+private final class TokenStackPlatformView: NSObject, FlutterPlatformView {
+  private let host: UIHostingController<TokenStackView>
+
+  init(frame: CGRect, args: Any?) {
+    let p = args as? [String: Any] ?? [:]
+    host = UIHostingController(rootView: TokenStackView(
+      tokens: p["tokens"] as? [String] ?? [],
+      categories: p["categories"] as? [Bool] ?? [],
+      size: CGFloat(p["size"] as? Double ?? 30),
+      step: CGFloat(p["step"] as? Double ?? 20),
+      ring: Color(argb: p["ring"] as? Int ?? 0xFFFFFFFF),
+      extra: p["extra"] as? Int ?? 0))
     if #available(iOS 16.4, *) { host.safeAreaRegions = [] }
     host.view.frame = frame
     host.view.backgroundColor = .clear
@@ -376,6 +522,17 @@ private final class TokenIconPlatformView: NSObject, FlutterPlatformView {
   }
 
   func view() -> UIView { host.view }
+}
+
+@available(iOS 16.0, *)
+private final class TokenStackFactory: NSObject, FlutterPlatformViewFactory {
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    TokenStackPlatformView(frame: frame, args: args)
+  }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    FlutterStandardMessageCodec.sharedInstance()
+  }
 }
 
 @available(iOS 16.0, *)
@@ -398,6 +555,7 @@ private struct ScreenTimeCardView: View {
     DeviceActivityReport(DeviceActivityReport.Context("OruvHomeCard"), filter: filter)
       .background(Color.clear)
       .allowsHitTesting(false)
+      .ignoresSafeArea()
   }
 }
 
@@ -407,9 +565,14 @@ private final class ScreenTimeCardPlatformView: NSObject, FlutterPlatformView {
 
   init(frame: CGRect) {
     host = UIHostingController(rootView: ScreenTimeCardView())
+    // Home scrolls this view past the notch and home-bar areas. Without this,
+    // each scroll frame changes its safe area, SwiftUI lays it out again and
+    // the report extension redraws: that made home stutter.
+    if #available(iOS 16.4, *) { host.safeAreaRegions = [] }
     host.view.frame = frame
     host.view.backgroundColor = .clear
     host.view.isOpaque = false
+    host.view.isUserInteractionEnabled = false
     super.init()
   }
 

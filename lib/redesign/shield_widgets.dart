@@ -36,6 +36,8 @@ class AppTile extends StatelessWidget {
     // swap them for a plain tile until this screen is in front again.
     final route = ModalRoute.of(context);
     final native = app.token != null && ShieldEngine.i.supported && (route == null || route.isCurrent);
+    final badged = locked || badge != null;
+    final pad = size * 0.3;
     return SizedBox(
       width: size,
       height: size,
@@ -62,25 +64,53 @@ class AppTile extends StatelessWidget {
                     offset: const Offset(0, 3))
               ],
             ),
-            child: native
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(size * 0.26),
-                    child: UiKitView(
-                      key: ValueKey('tok-${app.token.hashCode}-$size'),
-                      viewType: 'oruv/token_icon',
-                      creationParams: {'token': app.token, 'category': app.isCategory},
-                      creationParamsCodec: const StandardMessageCodec(),
-                    ),
+            // Rounded natively (`radius`): a Flutter clip around a native view
+            // is redrawn every frame.
+            child: native && !badged
+                ? UiKitView(
+                    key: ValueKey('tok-${app.token.hashCode}-$size'),
+                    viewType: 'oruv/token_icon',
+                    creationParams: {'token': app.token, 'category': app.isCategory, 'radius': size * 0.26},
+                    creationParamsCodec: const StandardMessageCodec(),
                   )
-                : app.svg != null
+                : native
+                    ? null
+                    : app.svg != null
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(size * 0.26),
                         child: SvgPicture.string(app.svg!, width: size, height: size, fit: BoxFit.cover),
                       )
                     : Icon(app.icon, color: app.fg, size: size * 0.55),
           ),
+          // With a badge, the native view draws icon and badge together (and
+          // is larger, to fit it): Flutter painting over a native view costs
+          // an extra layer every frame.
+          if (native && badged)
+            Positioned(
+              left: -pad,
+              top: -pad,
+              width: size + pad * 2,
+              height: size + pad * 2,
+              child: IgnorePointer(
+                child: UiKitView(
+                  key: ValueKey('tokb-${app.token.hashCode}-$size-$locked-$badge'),
+                  viewType: 'oruv/token_icon',
+                  creationParams: {
+                    'token': app.token,
+                    'category': app.isCategory,
+                    'size': size,
+                    'radius': size * 0.26,
+                    'pad': pad,
+                    'locked': locked,
+                    if (badge != null) 'badge': badge,
+                  },
+                  creationParamsCodec: const StandardMessageCodec(),
+                ),
+              ),
+            ),
           // Lock badge pops in when the app gets shielded.
-          Positioned(
+          if (!native)
+            Positioned(
             right: -size * 0.14,
             bottom: -size * 0.14,
             child: AnimatedScale(
@@ -99,7 +129,7 @@ class AppTile extends StatelessWidget {
               ),
             ),
           ),
-          if (badge != null)
+          if (badge != null && !native)
             Positioned(
               right: -size * 0.12,
               top: -size * 0.12,
