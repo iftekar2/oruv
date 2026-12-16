@@ -31,6 +31,11 @@ class AppTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Real app icons are native iOS views, which draw on top of Flutter.
+    // While a sheet or page covers this screen they'd show through it, so
+    // swap them for a plain tile until this screen is in front again.
+    final route = ModalRoute.of(context);
+    final native = app.token != null && ShieldEngine.i.supported && (route == null || route.isCurrent);
     return SizedBox(
       width: size,
       height: size,
@@ -41,7 +46,7 @@ class AppTile extends StatelessWidget {
             width: size,
             height: size,
             decoration: BoxDecoration(
-              color: app.token != null ? Colors.white : null,
+              color: app.token != null ? (native ? Colors.white : const Color(0xFFE8EDF3)) : null,
               gradient: app.token != null
                   ? null
                   : LinearGradient(
@@ -57,7 +62,7 @@ class AppTile extends StatelessWidget {
                     offset: const Offset(0, 3))
               ],
             ),
-            child: app.token != null && ShieldEngine.i.supported
+            child: native
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(size * 0.26),
                     child: UiKitView(

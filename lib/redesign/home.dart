@@ -207,7 +207,28 @@ class _HomePageState extends State<HomePage> {
                   child: c,
                 ),
               ),
-              child: sess != null
+              child: sess == null && s.guardShield != null
+                  ? ClockBuilder(
+                      key: ValueKey('sched-${s.guardShield!.id}'),
+                      builder: (_, __) {
+                        final sh = s.guardShield;
+                        final end = s.guardEnds;
+                        if (sh == null || end == null) return const SizedBox(height: 70);
+                        final left = end.difference(s.now()).inSeconds.clamp(0, 86400);
+                        return Column(children: [
+                          Text(
+                            fmtClock(left),
+                            style: oText(46, c: sh.color, w: FontWeight.w900, h: 1.1)
+                                .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                          ),
+                          Text(
+                            'left in ${sh.name} · ends ${TimeOfDay.fromDateTime(end).format(context)}',
+                            style: oText(13, c: OC.muted, w: FontWeight.w700),
+                          ),
+                        ]);
+                      },
+                    )
+                  : sess != null
                   ? Column(
                       key: const ValueKey('on'),
                       children: [
@@ -301,7 +322,7 @@ class _HomePageState extends State<HomePage> {
                   sch: sch,
                   onEdit: () => _editShield(sch),
                   onToggle: () {
-                    if (sch.enabled && sch.strict && s.activeScheduled.contains(sch)) {
+                    if (sch.enabled && sch.strict && sch.blockedCount > 0 && s.activeScheduled.contains(sch)) {
                       _toast('Strict mode: ${sch.name} stays on until ${sch.time?.split('–').last.trim() ?? 'it ends'}');
                       return;
                     }
@@ -385,14 +406,12 @@ class _HomePageState extends State<HomePage> {
             fontSize: 16,
             onTap: () => _editShield(sched),
           ),
-          Pressable(
-            onTap: () => showStartShield(context),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-              child: Text('Block more apps for a while',
-                  style: oText(14, c: OC.inkSoft, w: FontWeight.w800)),
+          if (sched.blockedCount == 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text('Nothing is blocked yet. Tap to choose apps.',
+                  style: oText(13, c: OC.muted, w: FontWeight.w700)),
             ),
-          ),
         ],
       );
     }

@@ -861,11 +861,11 @@ class OruvState extends ChangeNotifier {
     });
   }
 
-  /// Scheduled shields blocking right now: switched on, with something to
-  /// block, and inside their window.
+  /// Scheduled shields running right now: switched on and inside their
+  /// window (even before any apps are chosen, so home shows them as on).
   List<Shield> get activeScheduled {
     final n = now();
-    return [for (final sh in shields) if (sh.blockedCount > 0 && sh.covers(n)) sh];
+    return [for (final sh in shields) if (sh.covers(n)) sh];
   }
 
   /// What Oru is guarding: the running session first, else a scheduled window.
@@ -882,12 +882,14 @@ class OruvState extends ChangeNotifier {
   /// Returns whether anything changed.
   bool _trackWindows() {
     final n = now();
-    final active = {for (final sh in activeScheduled) sh.id};
+    // Only shields that block something earn protected time.
+    final active = {for (final sh in activeScheduled) if (sh.blockedCount > 0) sh.id};
+    final shown = {for (final sh in activeScheduled) sh.id};
     scheduledRunning.removeWhere((id, _) => !active.contains(id));
     for (final id in active) {
       scheduledRunning.putIfAbsent(id, () => n);
     }
-    final key = (active.toList()..sort()).join(',');
+    final key = '${(active.toList()..sort()).join(',')}|${(shown.toList()..sort()).join(',')}';
     final changed = key != _windowsKey;
     _windowsKey = key;
     return changed;

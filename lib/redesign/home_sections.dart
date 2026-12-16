@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
@@ -475,7 +476,7 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
 
   /// A strict shield that's blocking right now can only get stronger.
   late final bool _lockedNow =
-      _sh != null && _sh!.strict && (s.activeScheduled.contains(_sh) || s.session?.shield.id == _sh!.id);
+      _sh != null && _sh!.strict && _sh!.blockedCount > 0 && (s.activeScheduled.contains(_sh) || s.session?.shield.id == _sh!.id);
 
   @override
   void initState() {
@@ -497,6 +498,7 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
 
   @override
   void dispose() {
+    _noteTimer?.cancel();
     _name.dispose();
     super.dispose();
   }
@@ -504,15 +506,17 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
   String get _title => _name.text.trim().isEmpty ? 'My shield' : _name.text.trim();
   List<int> get _dayList => _days.toList()..sort();
 
-  void _toast(String m) => ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      behavior: SnackBarBehavior.floating,
-      backgroundColor: OC.ink,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      content: Text(m, style: oText(14, c: Colors.white, w: FontWeight.w700)),
-      duration: const Duration(milliseconds: 1800),
-    ));
+  // Messages show inside the sheet; a snackbar would sit hidden behind it.
+  String? _note;
+  Timer? _noteTimer;
+  void _toast(String m) {
+    HapticFeedback.lightImpact();
+    setState(() => _note = m);
+    _noteTimer?.cancel();
+    _noteTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _note = null);
+    });
+  }
 
   bool _guard() {
     if (!_lockedNow) return true;
@@ -549,7 +553,7 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
   void _save() {
     if (_start == _end) return _toast('Start and end can’t be the same time');
     if (_days.isEmpty) return _toast('Pick at least one day');
-    if (_apps.isEmpty) return _toast('Choose at least one app to block');
+    if (_sh == null && _apps.isEmpty) return _toast('Choose at least one app to block');
     HapticFeedback.mediumImpact();
     final sh = _sh;
     if (sh == null) {
@@ -915,7 +919,19 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
           ),
           Padding(
             padding: EdgeInsets.fromLTRB(18, 12, 18, 14 + mq.padding.bottom),
-            child: PillButton(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              AnimatedSize(
+                duration: const Duration(milliseconds: 200),
+                child: _note == null
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text(_note!,
+                            textAlign: TextAlign.center,
+                            style: oText(13.5, c: const Color(0xFFE5484D), w: FontWeight.w800)),
+                      ),
+              ),
+              PillButton(
               label: _sh == null ? 'Create shield' : 'Save changes',
               icon: _sh == null ? Icons.shield_rounded : null,
               color: _color,
@@ -923,6 +939,7 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
               height: 56,
               onTap: _save,
             ),
+            ]),
           ),
         ]),
       ),
