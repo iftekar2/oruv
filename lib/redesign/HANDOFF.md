@@ -85,10 +85,13 @@ replace mocks with Screen Time APIs.
 - Native: `notifStatus` / `requestNotifs` on the `oruv/shields` channel. Notifications themselves are still not scheduled.
 
 ## Screen time page (2026-12-16)
-Tapping home's Screen time card opens `screen_time_page.dart`: Today (hourly) / This week (daily) switch,
-total or daily average, chart, pickups / first pickup / notifications, "What stands out" lines,
-Most used apps (time, bar, times opened), By category. On iPhone the body is the report extension's
-`OruvScreenTimeDetailReport.swift` (context `OruvScreenTimeDetail`) hosted by the `oruv/screen_time_detail`
-platform view (arg `range`: today|week); usage data can't leave the extension. The preview draws the
-same layout from sample data (`_MockBody`). Not possible: blocking an app straight from this page
-(app tokens can't leave the extension).
+Tapping home's Screen time card opens the Screen time page: Today (hourly) / This week (daily) switch,
+total or daily average, chart, pickups / first pickup / notifications, Most used apps (time, bar, times
+opened, "Show all"). "What stands out" and "By category" were removed at the user's request (may come back later).
+On iPhone the page is fully native: `ShieldEngine.showScreenTime()` -> `showScreenTime` on the channel ->
+`ScreenTimeScreen` (SwiftUI, full-screen) in `OruvShieldEngine.swift`, with the body drawn by the extension's
+`OruvScreenTimeDetailReport.swift` (context `OruvScreenTimeDetail`). Both ranges load at open so the switch is instant.
+It was a Flutter page with an embedded report at first, but scrolling was unreliable (Flutter has to pass each
+touch to the platform view) and slow, so don't embed it again. `screen_time_page.dart` is now only the web
+preview's stand-in (sample data) and the "allow Screen Time" note. App tokens can't leave the extension,
+so "block this app" from this page isn't possible.

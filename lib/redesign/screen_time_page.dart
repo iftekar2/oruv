@@ -1,9 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'native/shield_engine.dart';
 import 'shield_widgets.dart';
@@ -14,9 +11,10 @@ import 'widgets.dart';
 /// Opened from home's Screen time card: where the time went, by hour or day,
 /// app and category.
 ///
-/// On iPhone the body is drawn by the Screen Time report extension (usage
-/// data can't leave it; see OruvScreenTimeDetailReport.swift). Elsewhere,
-/// such as the web preview, [_MockBody] draws the same layout from sample data.
+/// On iPhone the real page is native (ScreenTimeScreen in OruvShieldEngine.swift,
+/// body drawn by OruvScreenTimeDetailReport.swift), because usage data can't
+/// leave the report extension. This Flutter version is the web preview's
+/// stand-in with sample data, and the "allow Screen Time" note on iPhone.
 class ScreenTimePage extends StatefulWidget {
   const ScreenTimePage({super.key});
 
@@ -27,86 +25,53 @@ class ScreenTimePage extends StatefulWidget {
 class _ScreenTimePageState extends State<ScreenTimePage> {
   final s = OruvState.i;
   int _range = 0; // 0 = today, 1 = this week
-  Animation<double>? _route;
-
-  bool get _native => ShieldEngine.i.supported && s.live;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final a = ModalRoute.of(context)?.animation;
-    if (a != _route) {
-      _route?.removeStatusListener(_onRoute);
-      _route = a?..addStatusListener(_onRoute);
-    }
-  }
-
-  void _onRoute(AnimationStatus _) => setState(() {});
-
-  @override
-  void dispose() {
-    _route?.removeStatusListener(_onRoute);
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
-    // Native views don't follow the wave clip, so the report only shows once
-    // the page is fully in (and goes away as soon as it starts to leave).
-    final settled = _route == null || _route!.status == AnimationStatus.completed;
-    final route = ModalRoute.of(context);
-    final front = settled && (route == null || route.isCurrent);
 
     return Scaffold(
       backgroundColor: OC.bg,
       body: Padding(
         padding: EdgeInsets.only(top: mq.padding.top),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
-            child: Row(children: [
-              CircleIconButton(icon: Icons.arrow_back_rounded, onTap: () => Navigator.pop(context)),
-              const SizedBox(width: 12),
-              Text('Screen time', style: oText(20, w: FontWeight.w900)),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(20)),
-              child: Segments(
-                labels: const ['Today', 'This week'],
-                index: _range,
-                onTap: (i) => setState(() => _range = i),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+              child: Row(
+                children: [
+                  CircleIconButton(icon: Icons.arrow_back_rounded, onTap: () => Navigator.pop(context)),
+                  const SizedBox(width: 12),
+                  Text('Screen time', style: oText(20, w: FontWeight.w900)),
+                ],
               ),
             ),
-          ),
-          Expanded(child: _body(front)),
-        ]),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(20)),
+                child: Segments(
+                  labels: const ['Today', 'This week'],
+                  index: _range,
+                  onTap: (i) => setState(() => _range = i),
+                ),
+              ),
+            ),
+            Expanded(child: _body()),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _body(bool front) {
-    if (_native) {
-      if (!s.screenTimeAllowed) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Text('Allow Screen Time in settings to see where your time goes.',
-              style: oText(14, c: OC.muted, w: FontWeight.w700, h: 1.4)),
-        );
-      }
-      if (!front) return const SizedBox.shrink();
-      return UiKitView(
-        key: ValueKey('st-$_range'),
-        viewType: 'oruv/screen_time_detail',
-        creationParams: {'range': _range == 1 ? 'week' : 'today'},
-        creationParamsCodec: const StandardMessageCodec(),
-        // The report scrolls itself.
-        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-          Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer()),
-        },
+  Widget _body() {
+    if (ShieldEngine.i.supported && s.live && !s.screenTimeAllowed) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Text(
+          'Allow Screen Time in settings to see where your time goes.',
+          style: oText(14, c: OC.muted, w: FontWeight.w700, h: 1.4),
+        ),
       );
     }
     return AnimatedSwitcher(
@@ -132,9 +97,7 @@ class _MockBody extends StatelessWidget {
   final OruvState s;
 
   // Share of the day by hour, roughly how a phone gets used.
-  static const _shape = [
-    0, 0, 0, 0, 0, 0, 1, 4, 6, 3, 2, 3, 5, 3, 2, 2, 3, 4, 5, 6, 8, 9, 6, 2,
-  ];
+  static const _shape = [0, 0, 0, 0, 0, 0, 1, 4, 6, 3, 2, 3, 5, 3, 2, 2, 3, 4, 5, 6, 8, 9, 6, 2];
 
   List<int> get _buckets {
     if (week) {
@@ -179,108 +142,73 @@ class _MockBody extends StatelessWidget {
     final pickups = week ? 640 : 86;
     final alerts = week ? 910 : 124;
 
-    final cats = <String, int>{};
-    for (final u in apps) {
-      cats[u.app.cat] = (cats[u.app.cat] ?? 0) + u.min;
-    }
-    final catList = cats.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-
     final peak = b.isEmpty ? 0 : b.indexOf(b.reduce(math.max));
     final dayNames = _weekdayLabels();
-    final insights = <(IconData, String)>[
-      if (apps.isNotEmpty)
-        (Icons.pie_chart_outline_rounded,
-            '${apps.first.app.name} took ${(apps.first.min / total * 100).round()}% of your screen time.'),
-      if (total > 0)
-        week
-            ? (Icons.calendar_today_outlined,
-                '${peak == 6 ? 'Today' : _weekdayLong(6 - peak)} was your heaviest day, at ${fmtMin(b[peak])}.')
-            : (Icons.schedule_rounded,
-                'Your busiest hour was ${_hour(peak)}, with ${fmtMin(b[peak])} on screen.'),
-      if (apps.isNotEmpty)
-        () {
-          final o = apps.reduce((a, c) => c.opens > a.opens ? c : a);
-          return (Icons.touch_app_outlined,
-              'You opened ${o.app.name} ${week ? o.opens ~/ days : o.opens} times${week ? ' a day' : ''}.');
-        }(),
-    ];
-
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 4, 20, 40 + MediaQuery.of(context).padding.bottom),
       children: [
         Text(fmtMin(week ? total / days : total), style: oText(40, w: FontWeight.w900, h: 1.1)),
-        Text(week ? 'a day on average · ${fmtMin(total)} this week' : 'so far today',
-            style: oText(14, c: OC.muted, w: FontWeight.w700)),
+        Text(
+          week ? 'a day on average · ${fmtMin(total)} this week' : 'so far today',
+          style: oText(14, c: OC.muted, w: FontWeight.w700),
+        ),
         const SizedBox(height: 18),
         _Chart(buckets: b, week: week, labels: dayNames),
         if (total == 0)
           Padding(
             padding: const EdgeInsets.only(top: 24),
-            child: Text(week ? 'No screen time this week yet.' : 'No screen time yet today.',
-                style: oText(14, c: OC.muted, w: FontWeight.w700)),
+            child: Text(
+              week ? 'No screen time this week yet.' : 'No screen time yet today.',
+              style: oText(14, c: OC.muted, w: FontWeight.w700),
+            ),
           )
         else ...[
           const SizedBox(height: 12),
-          Row(children: [
-            _Stat(week ? '${pickups ~/ days}' : '$pickups', week ? 'pickups a day' : 'pickups'),
-            const SizedBox(width: 10),
-            week ? _Stat(dayNames[peak] == 'Today' ? 'Today' : dayNames[peak], 'busiest day') : const _Stat('7:12 AM', 'first pickup'),
-            const SizedBox(width: 10),
-            _Stat(week ? '${alerts ~/ days}' : '$alerts', week ? 'alerts a day' : 'notifications'),
-          ]),
+          Row(
+            children: [
+              _Stat(week ? '${pickups ~/ days}' : '$pickups', week ? 'pickups a day' : 'pickups'),
+              const SizedBox(width: 10),
+              week
+                  ? _Stat(dayNames[peak] == 'Today' ? 'Today' : dayNames[peak], 'busiest day')
+                  : const _Stat('7:12 AM', 'first pickup'),
+              const SizedBox(width: 10),
+              _Stat(week ? '${alerts ~/ days}' : '$alerts', week ? 'alerts a day' : 'notifications'),
+            ],
+          ),
           const SizedBox(height: 26),
-          const _Title('What stands out'),
-          for (final (icon, text) in insights)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Icon(icon, size: 17, color: OC.inkSoft),
-                ),
-                const SizedBox(width: 10),
-                Expanded(child: Text(text, style: oText(14.5, w: FontWeight.w700, h: 1.35))),
-              ]),
-            ),
-          const SizedBox(height: 16),
           const _Title('Most used'),
           for (final u in apps)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(children: [
-                AppTile(app: u.app, size: 38),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      Expanded(child: Text(u.app.name, style: oText(15, w: FontWeight.w900))),
-                      Text(fmtMin(u.min), style: oText(14, w: FontWeight.w900)),
-                    ]),
-                    const SizedBox(height: 5),
-                    _Bar(u.min / apps.first.min),
-                    const SizedBox(height: 5),
-                    Text('Opened ${week ? math.max(1, u.opens ~/ days) : u.opens} times${week ? ' a day' : ''}',
-                        style: oText(11.5, c: OC.muted, w: FontWeight.w700)),
-                  ]),
-                ),
-              ]),
-            ),
-          if (catList.length > 1) ...[
-            const SizedBox(height: 18),
-            const _Title('By category'),
-            for (final e in catList)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 7),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Expanded(child: Text(e.key, style: oText(14.5, w: FontWeight.w900))),
-                    Text(fmtMin(e.value), style: oText(14, w: FontWeight.w900)),
-                  ]),
-                  const SizedBox(height: 5),
-                  _Bar(e.value / catList.first.value),
-                ]),
+              child: Row(
+                children: [
+                  AppTile(app: u.app, size: 38),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(u.app.name, style: oText(15, w: FontWeight.w900)),
+                            ),
+                            Text(fmtMin(u.min), style: oText(14, w: FontWeight.w900)),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        _Bar(u.min / apps.first.min),
+                        const SizedBox(height: 5),
+                        Text(
+                          'Opened ${week ? math.max(1, u.opens ~/ days) : u.opens} times${week ? ' a day' : ''}',
+                          style: oText(11.5, c: OC.muted, w: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-          ],
+            ),
         ],
       ],
     );
@@ -289,18 +217,8 @@ class _MockBody extends StatelessWidget {
   static List<String> _weekdayLabels() {
     const short = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     final today = DateTime.now();
-    return [
-      for (var i = 6; i >= 0; i--)
-        i == 0 ? 'Today' : short[today.subtract(Duration(days: i)).weekday - 1],
-    ];
+    return [for (var i = 6; i >= 0; i--) i == 0 ? 'Today' : short[today.subtract(Duration(days: i)).weekday - 1]];
   }
-
-  static String _weekdayLong(int daysAgo) {
-    const long = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-    return long[DateTime.now().subtract(Duration(days: daysAgo)).weekday - 1];
-  }
-
-  static String _hour(int h) => h == 0 ? '12 AM' : h < 12 ? '$h AM' : h == 12 ? '12 PM' : '${h - 12} PM';
 }
 
 class _Chart extends StatelessWidget {
@@ -317,47 +235,61 @@ class _Chart extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(22)),
-      child: Column(children: [
-        SizedBox(
-          height: 120,
-          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            for (var i = 0; i < buckets.length; i++)
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: gap / 2),
-                  child: TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: buckets[i] / top),
-                    duration: Duration(milliseconds: 500 + i * (week ? 70 : 15)),
-                    curve: Curves.easeOutCubic,
-                    builder: (_, v, __) => Container(
-                      height: buckets[i] > 0 ? math.max(4, 120 * v) : 3,
-                      decoration: BoxDecoration(
-                        color: (week ? i == buckets.length - 1 : i == now)
-                            ? OC.blue
-                            : OC.blue.withValues(alpha: 0.28),
-                        borderRadius: BorderRadius.circular(week ? 6 : 3),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 120,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (var i = 0; i < buckets.length; i++)
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: gap / 2),
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: buckets[i] / top),
+                        duration: Duration(milliseconds: 500 + i * (week ? 70 : 15)),
+                        curve: Curves.easeOutCubic,
+                        builder: (_, v, __) => Container(
+                          height: buckets[i] > 0 ? math.max(4, 120 * v) : 3,
+                          decoration: BoxDecoration(
+                            color: (week ? i == buckets.length - 1 : i == now)
+                                ? OC.blue
+                                : OC.blue.withValues(alpha: 0.28),
+                            borderRadius: BorderRadius.circular(week ? 6 : 3),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
-          ]),
-        ),
-        const SizedBox(height: 8),
-        Row(children: [
-          if (week)
-            for (var i = 0; i < labels.length; i++)
-              Expanded(
-                child: Text(labels[i],
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    style: oText(11, c: i == labels.length - 1 ? OC.ink : OC.muted, w: FontWeight.w800)),
-              )
-          else
-            for (final l in const ['12 AM', '6 AM', '12 PM', '6 PM'])
-              Expanded(child: Text(l, style: oText(11, c: OC.muted, w: FontWeight.w800))),
-        ]),
-      ]),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              if (week)
+                for (var i = 0; i < labels.length; i++)
+                  Expanded(
+                    child: Text(
+                      labels[i],
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      style: oText(11, c: i == labels.length - 1 ? OC.ink : OC.muted, w: FontWeight.w800),
+                    ),
+                  )
+              else
+                for (final l in const ['12 AM', '6 AM', '12 PM', '6 PM'])
+                  Expanded(
+                    child: Text(
+                      l,
+                      style: oText(11, c: OC.muted, w: FontWeight.w800),
+                    ),
+                  ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -369,16 +301,25 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Expanded(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-          decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(16)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            FittedBox(child: Text(value, style: oText(19, w: FontWeight.w900))),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: oText(11.5, c: OC.muted, w: FontWeight.w700)),
-          ]),
-        ),
-      );
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FittedBox(
+            child: Text(value, style: oText(19, w: FontWeight.w900)),
+          ),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: oText(11.5, c: OC.muted, w: FontWeight.w700),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _Title extends StatelessWidget {
@@ -387,9 +328,9 @@ class _Title extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(text, style: oText(17, w: FontWeight.w900)),
-      );
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(text, style: oText(17, w: FontWeight.w900)),
+  );
 }
 
 class _Bar extends StatelessWidget {
@@ -398,20 +339,23 @@ class _Bar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-        builder: (_, c) => Stack(children: [
-          Container(
-              height: 6,
-              decoration: BoxDecoration(color: OC.line, borderRadius: BorderRadius.circular(3))),
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: fraction.clamp(0.0, 1.0)),
-            duration: const Duration(milliseconds: 700),
-            curve: Curves.easeOutCubic,
-            builder: (_, v, __) => Container(
-              width: math.max(6, c.maxWidth * v),
-              height: 6,
-              decoration: BoxDecoration(color: OC.blue, borderRadius: BorderRadius.circular(3)),
-            ),
+    builder: (_, c) => Stack(
+      children: [
+        Container(
+          height: 6,
+          decoration: BoxDecoration(color: OC.line, borderRadius: BorderRadius.circular(3)),
+        ),
+        TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: fraction.clamp(0.0, 1.0)),
+          duration: const Duration(milliseconds: 700),
+          curve: Curves.easeOutCubic,
+          builder: (_, v, __) => Container(
+            width: math.max(6, c.maxWidth * v),
+            height: 6,
+            decoration: BoxDecoration(color: OC.blue, borderRadius: BorderRadius.circular(3)),
           ),
-        ]),
-      );
+        ),
+      ],
+    ),
+  );
 }

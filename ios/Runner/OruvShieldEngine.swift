@@ -31,7 +31,6 @@ final class OruvShieldEngine: NSObject {
     if let registrar = controller.registrar(forPlugin: "OruvTokenIcon") {
       registrar.register(TokenIconFactory(), withId: "oruv/token_icon")
       registrar.register(ScreenTimeCardFactory(), withId: "oruv/screen_time_card")
-      registrar.register(ScreenTimeDetailFactory(), withId: "oruv/screen_time_detail")
     }
   }
 
@@ -177,6 +176,10 @@ final class OruvShieldEngine: NSObject {
       OruvCore.dropEvents(ids: Set(args["ids"] as? [String] ?? []))
       result(true)
 
+    case "showScreenTime":
+      presentScreenTime()
+      result(true)
+
     case "resetLocal":
       for s in OruvCore.loadShields() { OruvCore.clear(s.id); OruvCore.remove(OruvCore.selectionFile(s.id)) }
       OruvCore.saveShields([])
@@ -190,6 +193,19 @@ final class OruvShieldEngine: NSObject {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  // MARK: - Screen time page
+
+  private func presentScreenTime() {
+    guard #available(iOS 16.0, *), var top = controller as UIViewController? else { return }
+    while let next = top.presentedViewController { top = next }
+    weak var host: UIHostingController<ScreenTimeScreen>?
+    let vc = UIHostingController(rootView: ScreenTimeScreen(onClose: { host?.dismiss(animated: true) }))
+    vc.modalPresentationStyle = .fullScreen
+    vc.view.backgroundColor = .white
+    host = vc
+    top.present(vc, animated: true)
   }
 
   // MARK: - Picker
@@ -407,13 +423,23 @@ private final class ScreenTimeCardFactory: NSObject, FlutterPlatformViewFactory 
   }
 }
 
-/// The Screen time page's body: hourly today, or daily for the last 7 days,
-/// with the apps and categories behind it. Drawn by the report extension.
+/// The Screen time page, opened from home's card. It is fully native so the
+/// report (drawn by the extension) scrolls like any iOS list; inside a
+/// Flutter page, Flutter had to pass each touch along and many drags were lost.
+/// Both ranges load up front so switching is instant.
 @available(iOS 16.0, *)
-private struct ScreenTimeDetailView: View {
-  let week: Bool
+private struct ScreenTimeScreen: View {
+  let onClose: () -> Void
+  @State private var week = false
+  @Namespace private var pill
 
-  var filter: DeviceActivityFilter {
+  private static let ink = Color(red: 0x1B / 255, green: 0x24 / 255, blue: 0x33 / 255)
+  private static let soft = Color(red: 0x4E / 255, green: 0x5A / 255, blue: 0x6B / 255)
+  private static let field = Color(red: 0xF4 / 255, green: 0xF6 / 255, blue: 0xFA / 255)
+  private static let button = Color(red: 0xF1 / 255, green: 0xF4 / 255, blue: 0xF8 / 255)
+  private static let blue = Color(red: 0x12 / 255, green: 0x73 / 255, blue: 0xEB / 255)
+
+  private static func filter(week: Bool) -> DeviceActivityFilter {
     let cal = Calendar.current
     let today = cal.startOfDay(for: Date())
     let end = cal.date(byAdding: .day, value: 1, to: today) ?? Date()
@@ -421,43 +447,79 @@ private struct ScreenTimeDetailView: View {
       let start = cal.date(byAdding: .day, value: -6, to: today) ?? today
       return DeviceActivityFilter(
         segment: .daily(during: DateInterval(start: start, end: end)),
-        users: .all,
-        devices: .init([.iPhone]))
+        users: .all, devices: .init([.iPhone]))
     }
     return DeviceActivityFilter(
       segment: .hourly(during: DateInterval(start: today, end: end)),
-      users: .all,
-      devices: .init([.iPhone]))
+      users: .all, devices: .init([.iPhone]))
   }
+
+  private let todayFilter = Self.filter(week: false)
+  private let weekFilter = Self.filter(week: true)
 
   var body: some View {
-    DeviceActivityReport(DeviceActivityReport.Context("OruvScreenTimeDetail"), filter: filter)
-      .background(Color.clear)
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        Button(action: onClose) {
+          Image(systemName: "arrow.left")
+            .font(.system(size: 17, weight: .bold))
+            .foregroundColor(Self.ink)
+            .frame(width: 36, height: 36)
+            .background(Circle().fill(Self.button))
+        }
+        Text("Screen time")
+          .font(.system(size: 20, weight: .black, design: .rounded))
+          .foregroundColor(Self.ink)
+        Spacer()
+      }
+      .padding(.horizontal, 14)
+      .padding(.top, 8)
+
+      HStack(spacing: 0) {
+        segment("Today", on: !week) { week = false }
+        segment("This week", on: week) { week = true }
+      }
+      .padding(3)
+      .frame(height: 40)
+      .background(Capsule().fill(Self.field))
+      .padding(.horizontal, 20)
+      .padding(.top, 16)
+      .padding(.bottom, 14)
+
+      ZStack {
+        ProgressView()
+        report(week: false)
+        report(week: true)
+      }
+    }
+    .background(Color.white.ignoresSafeArea())
   }
-}
 
-@available(iOS 16.0, *)
-private final class ScreenTimeDetailPlatformView: NSObject, FlutterPlatformView {
-  private let host: UIHostingController<ScreenTimeDetailView>
-
-  init(frame: CGRect, args: Any?) {
-    let week = ((args as? [String: Any])?["range"] as? String) == "week"
-    host = UIHostingController(rootView: ScreenTimeDetailView(week: week))
-    host.view.frame = frame
-    host.view.backgroundColor = .clear
-    host.view.isOpaque = false
-    super.init()
+  private func report(week w: Bool) -> some View {
+    DeviceActivityReport(DeviceActivityReport.Context("OruvScreenTimeDetail"),
+                         filter: w ? weekFilter : todayFilter)
+      .opacity(week == w ? 1 : 0)
+      .allowsHitTesting(week == w)
   }
 
-  func view() -> UIView { host.view }
-}
-
-@available(iOS 16.0, *)
-private final class ScreenTimeDetailFactory: NSObject, FlutterPlatformViewFactory {
-  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol { FlutterStandardMessageCodec.sharedInstance() }
-
-  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
-    ScreenTimeDetailPlatformView(frame: frame, args: args)
+  private func segment(_ label: String, on: Bool, tap: @escaping () -> Void) -> some View {
+    Button {
+      withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { tap() }
+    } label: {
+      Text(label)
+        .font(.system(size: 13.5, weight: .black, design: .rounded))
+        .foregroundColor(on ? Self.blue : Self.soft)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+          if on {
+            Capsule().fill(Color.white)
+              .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+              .matchedGeometryEffect(id: "pill", in: pill)
+          }
+        }
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 }
 

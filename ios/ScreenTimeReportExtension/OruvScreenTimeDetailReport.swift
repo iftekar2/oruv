@@ -4,9 +4,9 @@ import ManagedSettings
 import SwiftUI
 
 // The redesign's Screen time page (opened from home's card). Usage data can
-// only be read and drawn inside this extension, so the whole body of that
-// page is this view; Flutter adds the header and the Today / Week switch
-// (see OruvShieldEngine's `oruv/screen_time_detail`).
+// only be read and drawn inside this extension, so the body of that page is
+// this view; the app's native ScreenTimeScreen (OruvShieldEngine.swift) adds
+// the header and the Today / Week switch.
 
 extension DeviceActivityReport.Context {
   static let oruvScreenTimeDetail = Self("OruvScreenTimeDetail")
@@ -21,13 +21,6 @@ struct OruvUsageApp: Identifiable, @unchecked Sendable {
   let notifications: Int
 }
 
-struct OruvUsageCategory: Identifiable, @unchecked Sendable {
-  let id: String
-  let token: ActivityCategoryToken?
-  let name: String
-  let seconds: TimeInterval
-}
-
 struct OruvScreenTimeDetailConfiguration: @unchecked Sendable {
   /// Week view: one bucket per day for the last 7 days. Today view: one per hour.
   let isWeek: Bool
@@ -36,7 +29,6 @@ struct OruvScreenTimeDetailConfiguration: @unchecked Sendable {
   let bucketStarts: [Date]
   let total: TimeInterval
   let apps: [OruvUsageApp]
-  let categories: [OruvUsageCategory]
   let pickups: Int
   let notifications: Int
   let firstPickup: Date?
@@ -54,7 +46,6 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
     var isWeek = false
     var byBucket: [Int: TimeInterval] = [:]
     var apps: [String: (token: ApplicationToken?, name: String, secs: TimeInterval, pickups: Int, notifs: Int)] = [:]
-    var cats: [String: (token: ActivityCategoryToken?, name: String, secs: TimeInterval)] = [:]
     var pickups = 0
     var notifications = 0
     var firstPickup: Date?
@@ -75,11 +66,6 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
           firstPickup = min(firstPickup ?? fp, fp)
         }
         for await cat in segment.categories {
-          let cName = cat.category.localizedDisplayName ?? "Other"
-          let cKey = cat.category.token.map { "\($0.hashValue)" } ?? cName
-          var c = cats[cKey] ?? (cat.category.token, cName, 0)
-          c.secs += cat.totalActivityDuration
-          cats[cKey] = c
           for await app in cat.applications {
             let name = app.application.localizedDisplayName ?? "App"
             let key = app.application.bundleIdentifier ?? name
@@ -110,10 +96,6 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
       apps: apps
         .map { OruvUsageApp(id: $0.key, token: $0.value.token, name: $0.value.name,
                             seconds: $0.value.secs, pickups: $0.value.pickups, notifications: $0.value.notifs) }
-        .filter { $0.seconds >= 60 }
-        .sorted { $0.seconds > $1.seconds },
-      categories: cats
-        .map { OruvUsageCategory(id: $0.key, token: $0.value.token, name: $0.value.name, seconds: $0.value.secs) }
         .filter { $0.seconds >= 60 }
         .sorted { $0.seconds > $1.seconds },
       pickups: pickups,
@@ -180,17 +162,18 @@ struct OruvScreenTimeDetailView: View {
             .padding(.top, 24)
         } else {
           stats.padding(.top, 12)
-          insights.padding(.top, 26)
           mostUsed.padding(.top, 26)
-          if c.categories.count > 1 { categories.padding(.top, 26) }
         }
         Spacer(minLength: 40)
       }
       .padding(.horizontal, 20)
       .padding(.top, 4)
       .frame(maxWidth: .infinity, alignment: .leading)
+      // Drags must start a scroll from anywhere, not just on text or shapes.
+      .contentShape(Rectangle())
     }
-    .background(Color.clear)
+    // Opaque, so it covers the host's loading spinner once it's drawn.
+    .background(Color.white)
   }
 
   // MARK: chart
@@ -269,48 +252,6 @@ struct OruvScreenTimeDetailView: View {
     .background(RoundedRectangle(cornerRadius: 16).fill(Ink.field))
   }
 
-  // MARK: insights
-
-  private var insightLines: [(String, String)] {
-    var out: [(String, String)] = []
-    if let top = c.apps.first, c.total > 0 {
-      let pct = Int((top.seconds / c.total * 100).rounded())
-      out.append(("chart.pie", "\(top.name) took \(pct)% of your screen time."))
-    }
-    if let i = c.buckets.indices.max(by: { c.buckets[$0] < c.buckets[$1] }), c.buckets[i] >= 60 {
-      if c.isWeek {
-        let day = c.bucketStarts[i].formatted(.dateTime.weekday(.wide))
-        out.append(("calendar", "\(i == 6 ? "Today" : day) was your heaviest day, at \(fmt(c.buckets[i]))."))
-      } else {
-        let h = c.bucketStarts[i].formatted(.dateTime.hour())
-        out.append(("clock", "Your busiest hour was \(h), with \(fmt(c.buckets[i])) on screen."))
-      }
-    }
-    if let opened = c.apps.max(by: { $0.pickups < $1.pickups }), opened.pickups >= 5 {
-      let n = c.isWeek ? opened.pickups / activeDays : opened.pickups
-      out.append(("hand.tap", "You opened \(opened.name) \(n) times\(c.isWeek ? " a day" : "")."))
-    }
-    return out
-  }
-
-  private var insights: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      sectionTitle("What stands out")
-      ForEach(Array(insightLines.enumerated()), id: \.offset) { _, line in
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-          Image(systemName: line.0)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundColor(Ink.soft)
-            .frame(width: 18)
-          Text(line.1)
-            .font(rounded(14.5, .bold))
-            .foregroundColor(Ink.ink)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-      }
-    }
-  }
-
   // MARK: most used
 
   private var mostUsed: some View {
@@ -352,31 +293,6 @@ struct OruvScreenTimeDetailView: View {
             .foregroundColor(Ink.blue)
             .padding(.vertical, 8)
         }
-      }
-    }
-  }
-
-  // MARK: categories
-
-  private var categories: some View {
-    let top = c.categories.first?.seconds ?? 1
-    return VStack(alignment: .leading, spacing: 4) {
-      sectionTitle("By category")
-      ForEach(c.categories) { cat in
-        VStack(alignment: .leading, spacing: 5) {
-          HStack {
-            Text(cat.name)
-              .font(rounded(14.5, .heavy))
-              .foregroundColor(Ink.ink)
-              .lineLimit(1)
-            Spacer(minLength: 8)
-            Text(fmt(cat.seconds))
-              .font(rounded(14, .heavy))
-              .foregroundColor(Ink.ink)
-          }
-          bar(cat.seconds / top)
-        }
-        .padding(.vertical, 7)
       }
     }
   }

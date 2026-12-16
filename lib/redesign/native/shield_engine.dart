@@ -208,4 +208,7 @@ class ShieldEngine {
 
   Future<void> ackEvents(Iterable<String> ids) => _call('ackEvents', {'ids': ids.toList()});
   Future<void> resetLocal() => _call('resetLocal');
+
+  /// Opens the native Screen time page (usage data can only be drawn natively).
+  Future<void> showScreenTime() => _call('showScreenTime');
 }
