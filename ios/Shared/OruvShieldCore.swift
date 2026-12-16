@@ -92,7 +92,17 @@ enum OruvCore {
     return url
   }
 
+  /// Every file is mirrored into the app group's UserDefaults. The shield
+  /// screen extension is the most locked-down of all and may not be allowed
+  /// to coordinate file reads, so it can fall back to these.
+  static var defaults: UserDefaults? { UserDefaults(suiteName: appGroupId) }
+  private static func mirrorKey(_ name: String) -> String { "oruv.v2.file." + name }
+
   static func read(_ name: String) -> Data? {
+    readFile(name) ?? defaults?.data(forKey: mirrorKey(name))
+  }
+
+  private static func readFile(_ name: String) -> Data? {
     guard let url = dir?.appendingPathComponent(name) else { return nil }
     var out: Data?
     NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: .withoutChanges, error: nil) {
@@ -102,6 +112,8 @@ enum OruvCore {
   }
 
   static func write(_ name: String, _ data: Data) {
+    // events.json can grow large and is only read by the app.
+    if name != "events.json" { defaults?.set(data, forKey: mirrorKey(name)) }
     guard let url = dir?.appendingPathComponent(name) else { return }
     NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: nil) {
       try? data.write(to: $0, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -109,6 +121,7 @@ enum OruvCore {
   }
 
   static func remove(_ name: String) {
+    defaults?.removeObject(forKey: mirrorKey(name))
     guard let url = dir?.appendingPathComponent(name) else { return }
     NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forDeleting, error: nil) {
       try? FileManager.default.removeItem(at: $0)
@@ -164,7 +177,22 @@ enum OruvCore {
     return (try? dec.decode([Event].self, from: d)) ?? []
   }
 
+  /// Urges today, for the shield screen ("3rd time today"). Kept apart
+  /// from events.json, which empties as the app uploads it.
+  static func urgesToday(_ now: Date = Date()) -> Int {
+    defaults?.integer(forKey: urgeKey(now)) ?? 0
+  }
+
+  private static func urgeKey(_ d: Date) -> String {
+    let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
+    return "oruv.v2.urges.\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+  }
+
   static func appendEvent(_ e: Event) {
+    if e.type == "urge", let d = defaults {
+      let k = urgeKey(e.at)
+      d.set(d.integer(forKey: k) + 1, forKey: k)
+    }
     var list = loadEvents()
     list.append(e)
     if list.count > 2000 { list.removeFirst(list.count - 2000) }
