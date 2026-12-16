@@ -113,6 +113,19 @@ private enum Ink {
   static let line = Color(red: 0xED / 255, green: 0xF1 / 255, blue: 0xF6 / 255)
   static let field = Color(red: 0xF4 / 255, green: 0xF6 / 255, blue: 0xFA / 255)
   static let blue = Color(red: 0x12 / 255, green: 0x73 / 255, blue: 0xEB / 255)
+
+  static func hex(_ v: UInt32) -> Color {
+    Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+  }
+  /// Same gradients as home's cards, so the page feels like part of it.
+  static let skyBlue = [hex(0x6AAEFF), hex(0x3D8FF5)]   // home's Screen time card
+  static let coral = [hex(0xFF7A59), hex(0xF43F5E)]     // home's Urges card
+  static let amber = [hex(0xFFB547), hex(0xF59E0B)]
+  static let purple = [hex(0x8B7BFF), hex(0x6D4AF0)]
+}
+
+private func gradient(_ colors: [Color]) -> LinearGradient {
+  LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 private func rounded(_ size: CGFloat, _ weight: Font.Weight = .heavy) -> Font {
@@ -145,15 +158,7 @@ struct OruvScreenTimeDetailView: View {
   var body: some View {
     ScrollView(showsIndicators: false) {
       VStack(alignment: .leading, spacing: 0) {
-        Text(fmt(headline))
-          .font(rounded(40))
-          .foregroundColor(Ink.ink)
-        Text(subtitle)
-          .font(rounded(14, .bold))
-          .foregroundColor(Ink.muted)
-          .padding(.top, -2)
-
-        chart.padding(.top, 18)
+        hero
 
         if c.total < 60 {
           Text(c.isWeek ? "No screen time this week yet." : "No screen time yet today.")
@@ -161,7 +166,7 @@ struct OruvScreenTimeDetailView: View {
             .foregroundColor(Ink.muted)
             .padding(.top, 24)
         } else {
-          stats.padding(.top, 12)
+          stats.padding(.top, 10)
           mostUsed.padding(.top, 26)
         }
         Spacer(minLength: 40)
@@ -178,26 +183,35 @@ struct OruvScreenTimeDetailView: View {
 
   // MARK: chart
 
-  private var chart: some View {
+  private var hero: some View {
     let top = max(c.isWeek ? 3600 : 300, c.buckets.max() ?? 1)
     let now = Calendar.current.component(.hour, from: Date())
-    return VStack(spacing: 8) {
+    return VStack(alignment: .leading, spacing: 0) {
+      Text(fmt(headline))
+        .font(rounded(40))
+        .foregroundColor(.white)
+      Text(subtitle)
+        .font(rounded(14, .bold))
+        .foregroundColor(.white.opacity(0.85))
+        .padding(.top, -2)
+
       HStack(alignment: .bottom, spacing: c.isWeek ? 10 : 3) {
         ForEach(Array(c.buckets.enumerated()), id: \.offset) { i, v in
           let current = c.isWeek ? i == c.buckets.count - 1 : i == now
           RoundedRectangle(cornerRadius: c.isWeek ? 6 : 3)
-            .fill(current ? Ink.blue : Ink.blue.opacity(0.28))
-            .frame(height: v > 0 ? max(4, 120 * CGFloat(v / top)) : 3)
+            .fill(Color.white.opacity(current ? 1 : 0.42))
+            .frame(height: v > 0 ? max(4, 110 * CGFloat(v / top)) : 3)
             .frame(maxWidth: .infinity)
         }
       }
-      .frame(height: 120, alignment: .bottom)
+      .frame(height: 110, alignment: .bottom)
+      .padding(.top, 18)
       HStack(spacing: c.isWeek ? 10 : 3) {
         if c.isWeek {
           ForEach(Array(c.bucketStarts.enumerated()), id: \.offset) { i, d in
             Text(i == c.bucketStarts.count - 1 ? "Today" : d.formatted(.dateTime.weekday(.abbreviated)))
-              .font(rounded(11, .bold))
-              .foregroundColor(i == c.bucketStarts.count - 1 ? Ink.ink : Ink.muted)
+              .font(rounded(11, i == c.bucketStarts.count - 1 ? .black : .bold))
+              .foregroundColor(.white.opacity(i == c.bucketStarts.count - 1 ? 1 : 0.8))
               .lineLimit(1)
               .minimumScaleFactor(0.7)
               .frame(maxWidth: .infinity)
@@ -206,14 +220,26 @@ struct OruvScreenTimeDetailView: View {
           ForEach(["12 AM", "6 AM", "12 PM", "6 PM"], id: \.self) { l in
             Text(l)
               .font(rounded(11, .bold))
-              .foregroundColor(Ink.muted)
+              .foregroundColor(.white.opacity(0.8))
               .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
       }
+      .padding(.top, 8)
     }
-    .padding(16)
-    .background(RoundedRectangle(cornerRadius: 22).fill(Ink.field))
+    .padding(18)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(
+      ZStack(alignment: .topTrailing) {
+        RoundedRectangle(cornerRadius: 24).fill(gradient(Ink.skyBlue))
+        // Big faint phone in the corner, like home's card.
+        Image(systemName: "iphone")
+          .font(.system(size: 92, weight: .bold))
+          .foregroundColor(.white.opacity(0.16))
+          .rotationEffect(.degrees(-17))
+          .offset(x: 14, y: -12)
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 24)))
   }
 
   // MARK: stats
@@ -221,35 +247,35 @@ struct OruvScreenTimeDetailView: View {
   private var stats: some View {
     HStack(spacing: 10) {
       stat(c.isWeek ? "\(c.pickups / activeDays)" : "\(c.pickups)",
-           c.isWeek ? "pickups a day" : "pickups")
+           c.isWeek ? "pickups a day" : "pickups", Ink.coral)
       if c.isWeek {
         let busiest = c.buckets.indices.max { c.buckets[$0] < c.buckets[$1] } ?? 0
-        stat(c.bucketStarts[busiest].formatted(.dateTime.weekday(.abbreviated)), "busiest day")
+        stat(c.bucketStarts[busiest].formatted(.dateTime.weekday(.abbreviated)), "busiest day", Ink.amber)
       } else {
-        stat(c.firstPickup?.formatted(date: .omitted, time: .shortened) ?? "—", "first pickup")
+        stat(c.firstPickup?.formatted(date: .omitted, time: .shortened) ?? "—", "first pickup", Ink.amber)
       }
       stat(c.isWeek ? "\(c.notifications / activeDays)" : "\(c.notifications)",
-           c.isWeek ? "alerts a day" : "notifications")
+           c.isWeek ? "alerts a day" : "notifications", Ink.purple)
     }
   }
 
-  private func stat(_ value: String, _ label: String) -> some View {
+  private func stat(_ value: String, _ label: String, _ colors: [Color]) -> some View {
     VStack(alignment: .leading, spacing: 1) {
       Text(value)
         .font(rounded(19))
-        .foregroundColor(Ink.ink)
+        .foregroundColor(.white)
         .lineLimit(1)
         .minimumScaleFactor(0.6)
       Text(label)
         .font(rounded(11.5, .bold))
-        .foregroundColor(Ink.muted)
+        .foregroundColor(.white.opacity(0.88))
         .lineLimit(1)
         .minimumScaleFactor(0.8)
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 11)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: 16).fill(Ink.field))
+    .background(RoundedRectangle(cornerRadius: 18).fill(gradient(colors)))
   }
 
   // MARK: most used
@@ -310,7 +336,9 @@ struct OruvScreenTimeDetailView: View {
     GeometryReader { g in
       ZStack(alignment: .leading) {
         Capsule().fill(Ink.line)
-        Capsule().fill(Ink.blue).frame(width: max(6, g.size.width * CGFloat(min(1, fraction))))
+        Capsule()
+          .fill(LinearGradient(colors: Ink.skyBlue, startPoint: .leading, endPoint: .trailing))
+          .frame(width: max(6, g.size.width * CGFloat(min(1, fraction))))
       }
     }
     .frame(height: 6)

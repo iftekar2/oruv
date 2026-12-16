@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -341,20 +342,41 @@ String fmtDays(List<int> d, {bool night = false}) {
 
 /// Shield colours, picked to stay easy to tell apart side by side on the
 /// mascot. A new shield always takes one no other shield is using.
-const shieldPalette = [
-  Color(0xFF1273EB), // blue
+/// The 10-day challenges own these colours; shields never use them (or
+/// anything close), so the two sections on home never look alike.
+const challengeColors = [
   Color(0xFFF97316), // orange
+  Color(0xFF8B5CF6), // violet
   Color(0xFF10B981), // green
   Color(0xFF4338CA), // indigo
+];
+
+/// Shield colours, picked to stay clear of [challengeColors]. Ordered so
+/// shields made one after another look clearly different.
+const shieldPalette = [
+  Color(0xFF1273EB), // blue (the Quick shield)
   Color(0xFFEC4899), // pink
-  Color(0xFFEAB308), // yellow
-  Color(0xFF06B6D4), // cyan
-  Color(0xFFEF4444), // red
-  Color(0xFF8B5CF6), // violet
-  Color(0xFF84CC16), // lime
-  Color(0xFFA16207), // amber brown
+  Color(0xFF0EA5E9), // sky
+  Color(0xFFCA8A04), // gold
+  Color(0xFFE11D48), // rose
+  Color(0xFF0891B2), // cyan
+  Color(0xFFC026D3), // fuchsia
+  Color(0xFF65A30D), // lime
+  Color(0xFFA16207), // brown
   Color(0xFF475569), // slate
 ];
+
+/// True when [c] is near a challenge colour (hue within 22°, or both greys).
+bool clashesWithChallenges(Color c) {
+  final h = HSVColor.fromColor(c);
+  for (final x in challengeColors) {
+    final hx = HSVColor.fromColor(x);
+    final d = (h.hue - hx.hue).abs();
+    if (math.min(d, 360 - d) < 22 && h.saturation > 0.3) return true;
+  }
+  return false;
+}
+
 
 class ShieldSession {
   final String id;
@@ -612,9 +634,12 @@ class OruvState extends ChangeNotifier {
     final used = {for (final s in allShields) s.color.toARGB32()};
     final free = [for (final c in shieldPalette) if (!used.contains(c.toARGB32())) c];
     if (free.isEmpty) {
-      // Out of presets: spin the hue by the golden angle for a fresh one.
-      final hue = (allShields.length * 137.508) % 360;
-      return HSVColor.fromAHSV(1, hue, 0.7, 0.85).toColor();
+      // Out of presets: spin the hue by the golden angle for a fresh one,
+      // skipping hues the challenges own.
+      for (var k = allShields.length; ; k++) {
+        final c = HSVColor.fromAHSV(1, (k * 137.508) % 360, 0.7, 0.85).toColor();
+        if (!clashesWithChallenges(c)) return c;
+      }
     }
     if (after == null) return free.first;
     final i = free.indexWhere((c) => c.toARGB32() == after.toARGB32());
@@ -1015,7 +1040,7 @@ class OruvState extends ChangeNotifier {
           id: 'mornings',
           title: 'Phone-free Mornings',
           tagline: 'Win the first hour of your day.',
-          color: const Color(0xFFF97316),
+          color: challengeColors[0],
           pose: MascotPose.coffee,
           face: MascotFace.happy,
           shieldId: 'morning',
@@ -1032,7 +1057,7 @@ class OruvState extends ChangeNotifier {
           id: 'detox',
           title: 'Doomscroll Detox',
           tagline: 'Under 30 minutes of social a day.',
-          color: const Color(0xFF8B5CF6),
+          color: challengeColors[1],
           pose: MascotPose.phone,
           face: MascotFace.dizzy,
           rule: 'Your total time in social apps stays under 30 minutes for the day.',
@@ -1048,7 +1073,7 @@ class OruvState extends ChangeNotifier {
           id: 'deep',
           title: 'Deep Work Builder',
           tagline: 'One protected hour before noon.',
-          color: const Color(0xFF10B981),
+          color: challengeColors[2],
           pose: MascotPose.laptop,
           face: MascotFace.happy,
           shieldId: 'deep',
@@ -1065,7 +1090,7 @@ class OruvState extends ChangeNotifier {
           id: 'lights',
           title: 'Lights Out by 11',
           tagline: 'No screens in bed.',
-          color: const Color(0xFF4338CA),
+          color: challengeColors[3],
           pose: MascotPose.idle,
           face: MascotFace.sleepy,
           shieldId: 'wind',
@@ -1197,6 +1222,14 @@ class OruvState extends ChangeNotifier {
         await _repo.upsertShield({...quick.toRow(), 'kind': 'quick'});
       }
       shields = [for (final r in rows) if (r['kind'] != 'quick') Shield.fromRow(r)];
+      // Shields made before challenges had their own colours may share one
+      // with a challenge card; give those a fresh shield colour.
+      for (final sh in shields) {
+        if (clashesWithChallenges(sh.color)) {
+          sh.color = nextShieldColor();
+          _repo.bg('shield colour', () => _repo.upsertShield(sh.toRow()));
+        }
+      }
 
       screenTimeAllowed = await _engine.authorized();
       await _pushShields();

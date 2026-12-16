@@ -107,3 +107,11 @@ Home lagged after the Screen time card got its native report. Rules now in place
 - Never paint Flutter content over a native view (each overlap is an extra layer every frame). App icon
   badges (lock, count) are drawn natively by `oruv/token_icon` (params `pad`, `size`, `locked`, `badge`);
   `AppStack` with real tokens is one `oruv/token_stack` view (icons, rings, "+N" chip).
+
+## Colours (2026-12-16)
+- `challengeColors` (orange, violet, green, indigo) belong to the 10-day challenges only. `shieldPalette`
+  avoids them (blue, pink, sky, gold, rose, cyan, fuchsia, lime, brown, slate), and
+  `clashesWithChallenges()` keeps generated colours clear too. `loadLive` recolours any saved shield that
+  clashes and saves it.
+- Screen time page uses home's card gradients: blue top card (total + chart, white bars), coral / amber /
+  purple stat tiles, blue gradient bars. Keep the Swift report and the Flutter preview in step.
