@@ -207,7 +207,7 @@ class MascotPainter extends CustomPainter {
     canvas.translate(0, bob);
 
     // Arms that hang at the sides sit behind the body.
-    for (final a in _sideArms()) {
+    for (final a in _sideArms(sil)) {
       _arm(canvas, a.$1, a.$2, sil);
     }
 
@@ -217,7 +217,9 @@ class MascotPainter extends CustomPainter {
     }
 
     _antenna(canvas, wig, sil);
-    _prop(canvas, sil);
+    // In the filled silhouette a held prop and its hand sink into the body
+    // colour, so Oru just lets both arms hang instead of losing one.
+    if (!sil || pose == MascotPose.cheer) _prop(canvas, sil);
     canvas.restore();
   }
 
@@ -246,9 +248,10 @@ class MascotPainter extends CustomPainter {
         RRect.fromLTRBR(99, 194, 137, 213, const Radius.circular(9)), d);
   }
 
-  List<(Offset, Offset)> _sideArms() {
+  List<(Offset, Offset)> _sideArms(bool sil) {
     const lDown = (Offset(52, 112), Offset(27, 160));
     const rDown = (Offset(148, 112), Offset(173, 160));
+    if (sil && pose != MascotPose.cheer) return [lDown, rDown];
     switch (pose) {
       case MascotPose.idle:
         return [lDown, rDown];

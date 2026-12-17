@@ -190,14 +190,14 @@ class _ShieldStageState extends State<ShieldStage> with TickerProviderStateMixin
     final vy = (local.dy - oy) / sc;
     final f = (MascotPainter.fillBottom - vy) /
         (MascotPainter.fillBottom - MascotPainter.fillTop);
-    final totals = s.totals;
+    final shares = s.shares;
     final fill = s.progress.clamp(0.0, 1.0);
     int pick = -1;
-    if (f <= fill && totals.isNotEmpty) {
+    if (f <= fill && shares.isNotEmpty) {
       var acc = 0.0;
-      pick = totals.length - 1;
-      for (var i = 0; i < totals.length; i++) {
-        acc += totals[i].minutes / s.goal;
+      pick = shares.length - 1;
+      for (var i = 0; i < shares.length; i++) {
+        acc += shares[i];
         if (f <= acc) {
           pick = i;
           break;

@@ -56,6 +56,7 @@ class _ProtectedCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final totals = s.totals;
+    final shares = s.shares;
     final pct = s.progress.clamp(0.0, 1.0);
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
@@ -92,15 +93,15 @@ class _ProtectedCard extends StatelessWidget {
               return Stack(children: [
                 Container(color: Colors.white),
                 Row(children: [
-                  for (final t in totals)
+                  for (var i = 0; i < totals.length; i++)
                     TweenAnimationBuilder<double>(
-                      tween: Tween(end: math.min(1.0, t.minutes / s.goal) * c.maxWidth),
+                      tween: Tween(end: shares[i] * c.maxWidth),
                       duration: const Duration(milliseconds: 900),
                       curve: Curves.easeOutCubic,
                       builder: (_, w, __) => Container(
                         width: w,
                         decoration: BoxDecoration(
-                          color: t.shield.color,
+                          color: totals[i].shield.color,
                           border: const Border(right: BorderSide(color: Colors.white, width: 2)),
                         ),
                       ),

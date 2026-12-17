@@ -115,3 +115,7 @@ Home lagged after the Screen time card got its native report. Rules now in place
   clashes and saves it.
 - Screen time page uses home's card gradients: blue top card (total + chart, white bars), coral / amber /
   purple stat tiles, blue gradient bars. Keep the Swift report and the Flutter preview in step.
+
+## Oru's fill (shares)
+- `AppState.shares` / `fillShares()` decide each shield's slice of Oru's body, the Protected today bar and tap-to-identify. Past the goal, slices are split by time (they never push each other out), and any shield with time keeps at least 5%.
+- In the filled silhouette Oru always shows both arms hanging (props sink into the fill and took an arm with them); held props only show in full colour.

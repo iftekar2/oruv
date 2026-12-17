@@ -625,9 +625,17 @@ class OruvState extends ChangeNotifier {
   int get focused => protectedExact.floor();
   double get progress => goal == 0 ? 0 : protectedExact / goal;
 
-  List<FillLayer> get layers => [
-        for (final t in totals) FillLayer(t.shield.color, t.minutes / goal),
-      ];
+  /// Each shield's slice of Oru's body (and of the Protected today bar),
+  /// in the same order as [totals]. They add up to how full Oru is (at most
+  /// 1). Past the goal the slices are shared out by time instead of piling
+  /// up, so a long session never pushes the others out, and any shield with
+  /// time keeps a slice big enough to see.
+  List<double> get shares => fillShares([for (final t in totals) t.minutes], goal.toDouble());
+
+  List<FillLayer> get layers {
+    final sh = shares;
+    return [for (var i = 0; i < sh.length; i++) FillLayer(totals[i].shield.color, sh[i])];
+  }
 
   /// A colour no shield uses yet.
   Color nextShieldColor({Color? after}) {
@@ -1497,4 +1505,31 @@ class OruvState extends ChangeNotifier {
     session = session!.copyWith(start: now().subtract(const Duration(minutes: 12)));
     notifyListeners();
   }
+}
+
+/// Splits Oru's fill between shields; see [AppState.shares].
+List<double> fillShares(List<double> minutes, double goal, {double minShare = 0.05}) {
+  if (goal <= 0 || minutes.isEmpty) return [for (final _ in minutes) 0.0];
+  final sum = minutes.fold<double>(0, (a, m) => a + math.max(0, m));
+  if (sum <= 0) return [for (final _ in minutes) 0.0];
+  final full = math.min(1.0, sum / goal);
+  final out = [for (final m in minutes) math.max(0.0, m) / sum * full];
+  final count = out.where((v) => v > 0).length;
+  final floor = math.min(minShare, full / count);
+  // Lift tiny slices to the floor, taking the room from the bigger ones.
+  var need = 0.0, spare = 0.0;
+  for (final v in out) {
+    if (v > 0 && v < floor) need += floor - v;
+    if (v > floor) spare += v - floor;
+  }
+  if (need <= 0 || spare <= 0) return out;
+  final k = math.min(1.0, need / spare);
+  return [
+    for (final v in out)
+      v <= 0
+          ? 0.0
+          : v < floor
+              ? floor
+              : v - (v - floor) * k,
+  ];
 }
