@@ -168,7 +168,9 @@ class _PermissionsPageState extends State<PermissionsPage> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(children: [
-            const SizedBox(height: 40),
+            // Equal space above and below keeps the heading and the two rows
+            // in the middle of the screen, with the buttons at the bottom.
+            const Spacer(),
             Enter(
               child: Text(
                 OruvState.i.name.isEmpty ? 'Two quick things' : 'Two quick things, ${OruvState.i.name}',
