@@ -33,6 +33,7 @@ final class OruvShieldEngine: NSObject {
       registrar.register(TokenStackFactory(), withId: "oruv/token_stack")
       registrar.register(ScreenTimeCardFactory(), withId: "oruv/screen_time_card")
     }
+    OruvHomeModel.shared.attach(messenger: controller.binaryMessenger)
   }
 
   func didBecomeActive() {
@@ -373,7 +374,7 @@ private struct PickerSheet: View {
 // MARK: - Token icon platform view
 
 @available(iOS 16.0, *)
-private struct TokenIconView: View {
+struct TokenIconView: View {
   let token: String
   let isCategory: Bool
 
@@ -396,7 +397,7 @@ private struct TokenIconView: View {
   }
 }
 
-private extension Color {
+extension Color {
   init(argb: Int) {
     self.init(.sRGB,
               red: Double((argb >> 16) & 0xFF) / 255,
@@ -412,7 +413,7 @@ private extension Color {
 /// layer every frame, which made home stutter. `pad` is the room around the
 /// icon (the view is that much larger on every side) for the badges.
 @available(iOS 16.0, *)
-private struct TokenTileView: View {
+struct TokenTileView: View {
   let token: String
   let isCategory: Bool
   let size: CGFloat
@@ -575,7 +576,7 @@ private final class TokenStackFactory: NSObject, FlutterPlatformViewFactory {
 /// Home's "Screen time" card body: today's total and the last 7 days,
 /// drawn by the report extension (the only place iOS lets that data go).
 @available(iOS 16.0, *)
-private struct ScreenTimeCardView: View {
+struct ScreenTimeCardView: View {
   let filter: DeviceActivityFilter = {
     let cal = Calendar.current
     let today = cal.startOfDay(for: Date())

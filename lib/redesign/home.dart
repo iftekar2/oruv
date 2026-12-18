@@ -8,6 +8,9 @@ import 'app_picker.dart';
 import 'challenges.dart';
 import 'home_sections.dart';
 import 'mascot.dart';
+import 'native/native_home.dart';
+import 'native/shield_engine.dart';
+import 'screen_time_page.dart';
 import 'settings.dart';
 import 'shield_widgets.dart';
 import 'state.dart';
@@ -33,12 +36,20 @@ class _HomePageState extends State<HomePage> {
   // Scheduled windows open and close on their own; look every few seconds.
   late final Timer _windows = Timer.periodic(const Duration(seconds: 10), (_) => s.checkWindows());
 
+  /// On iPhone, home is drawn natively underneath this (transparent) page;
+  /// see native/native_home.dart. This page keeps the logic and the toasts.
+  late final bool _native = NativeHome.i.enabled;
+
   @override
   void initState() {
     super.initState();
     s.addListener(_onState);
     s.results.addListener(_onResult);
     _windows;
+    if (_native) {
+      NativeHome.i.attach(_onNative);
+      NativeHome.i.update(s);
+    }
     s.checkWindows();
   }
 
@@ -47,12 +58,74 @@ class _HomePageState extends State<HomePage> {
     _windows.cancel();
     s.removeListener(_onState);
     s.results.removeListener(_onResult);
+    if (_native) NativeHome.i.detach();
     _scroll.dispose();
     super.dispose();
   }
 
   void _onState() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_native) {
+      NativeHome.i.update(s);
+    } else {
+      setState(() {});
+    }
+  }
+
+  /// Something was tapped on the native home.
+  void _onNative(String action, Map<String, Object?> args) {
+    if (!mounted) return;
+    Shield? shieldById() => s.shields.where((x) => x.id == args['id']).firstOrNull;
+    switch (action) {
+      case 'streak':
+        _toast('🔥 ${s.streak}-day focus streak');
+      case 'status':
+        if (s.shieldOn) {
+          _editBlocked();
+        } else if (s.guardShield != null) {
+          _editShield(s.guardShield!);
+        }
+      case 'settings':
+        Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsPage()));
+      case 'app':
+        final apps = s.session?.apps ?? s.guardShield?.apps ?? s.blocklist;
+        final app = apps.where((a) => a.id == args['id']).firstOrNull;
+        if (app != null) _tapApp(app);
+      case 'start':
+        showStartShield(context);
+      case 'schedEdit':
+        final g = s.guardShield;
+        if (g != null) _editShield(g);
+      case 'resume':
+        s.endBreak();
+      case 'break':
+        final sess = s.session;
+        if (sess == null) return;
+        if (sess.strict) {
+          _toast('Strict mode: breaks are off for this shield');
+        } else {
+          s.takeBreak(s.breakMinutes);
+        }
+      case 'end':
+        if (s.session != null) s.endEarly();
+      case 'screenTime':
+        if (s.screenTimeAllowed) {
+          ShieldEngine.i.showScreenTime();
+        } else {
+          Navigator.of(context).push(waveRoute(const ScreenTimePage()));
+        }
+      case 'shieldEdit':
+        final sh = shieldById();
+        if (sh != null) _editShield(sh);
+      case 'shieldToggle':
+        final sh = shieldById();
+        if (sh != null) _toggleShield(sh);
+      case 'newShield':
+        _newShield();
+      case 'challenge':
+        final c = s.challenges.where((x) => x.id == args['id']).firstOrNull;
+        if (c != null) Navigator.push(context, waveRoute(ChallengeDetailPage(c: c)));
+    }
   }
 
   void _onResult() {
@@ -183,8 +256,36 @@ class _HomePageState extends State<HomePage> {
     _toast(r);
   }
 
+  Future<void> _toggleShield(Shield sch) async {
+    if (sch.blockedCount == 0) {
+      // Nothing to block yet: pick apps first, then switch it on.
+      await _editShield(sch);
+      if (!mounted || sch.blockedCount == 0) return;
+      if (!sch.enabled) s.toggleShield(sch);
+      _toast('${sch.name} will block ${sch.blockedCount} apps · ${sch.time}');
+      return;
+    }
+    if (sch.enabled && sch.strict && sch.blockedCount > 0 && s.activeScheduled.contains(sch)) {
+      _toast('Strict mode: ${sch.name} stays on until ${sch.time?.split('–').last.trim() ?? 'it ends'}');
+      return;
+    }
+    if (sch.enabled && !await _okToStopChallenges(sch)) return;
+    s.toggleShield(sch);
+    _toast(
+      sch.enabled
+          ? '${sch.name} will block ${sch.apps.length} apps · ${sch.time}'
+          : '${sch.name} is off',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_native) {
+      // Transparent: the native home shows through. While a sheet or page is
+      // over home, touches go to Flutter and home's animations pause.
+      NativeHome.i.setFront(ModalRoute.of(context)?.isCurrent ?? true);
+      return const Scaffold(backgroundColor: Colors.transparent, body: SizedBox.expand());
+    }
     final mq = MediaQuery.of(context);
     final top = mq.padding.top;
     final sess = s.session;
@@ -358,27 +459,7 @@ class _HomePageState extends State<HomePage> {
                 child: ShieldCard(
                   sch: sch,
                   onEdit: () => _editShield(sch),
-                  onToggle: () async {
-                    if (sch.blockedCount == 0) {
-                      // Nothing to block yet: pick apps first, then switch it on.
-                      await _editShield(sch);
-                      if (!mounted || sch.blockedCount == 0) return;
-                      if (!sch.enabled) s.toggleShield(sch);
-                      _toast('${sch.name} will block ${sch.blockedCount} apps · ${sch.time}');
-                      return;
-                    }
-                    if (sch.enabled && sch.strict && sch.blockedCount > 0 && s.activeScheduled.contains(sch)) {
-                      _toast('Strict mode: ${sch.name} stays on until ${sch.time?.split('–').last.trim() ?? 'it ends'}');
-                      return;
-                    }
-                    if (sch.enabled && !await _okToStopChallenges(sch)) return;
-                    s.toggleShield(sch);
-                    _toast(
-                      sch.enabled
-                          ? '${sch.name} will block ${sch.apps.length} apps · ${sch.time}'
-                          : '${sch.name} is off',
-                    );
-                  },
+                  onToggle: () => _toggleShield(sch),
                 ),
               ),
             Padding(

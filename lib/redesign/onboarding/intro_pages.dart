@@ -249,23 +249,20 @@ class FirstFocusPage extends StatefulWidget {
   State<FirstFocusPage> createState() => _FirstFocusPageState();
 }
 
-enum _FF { choose, configure, tryNow, locking }
+enum _FF { choose, configure }
 
 /// "Your first shields": pick everything worth protecting, set each one's
-/// time, days and apps (starting from a ready-made schedule), then
-/// optionally lock the apps right away and watch Oru guard them.
+/// time, days and apps (starting from a ready-made schedule).
 class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProviderStateMixin {
   final s = OruvState.i;
   _FF _stage = _FF.choose;
   final Set<String> _picks = {};
   List<StarterPlan> _plans = [];
   int _step = 0;
-  int _dur = 1;
   bool _sheetUp = false;
   late final AnimationController _lock =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
 
-  static const _durations = [25, 50, 90];
   static const _dayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
   StarterPlan? get _plan => _plans.isEmpty ? null : _plans[_stage == _FF.configure ? _step : 0];
@@ -359,7 +356,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     });
   }
 
-  /// Next shield, or on to "Try it now" after the last one.
+  /// Next shield, or on to the next page after the last one.
   Future<void> _saveStep() async {
     if (_needsPicks) return _chooseApps();
     if (_problem(_step) != null) return;
@@ -386,11 +383,10 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     if (ShieldEngine.i.supported) {
       await ShieldEngine.i.copySelection(OruvState.planSelectionId(first.template.key), OruvState.onboardingShieldId);
     }
-    if (mounted) setState(() => _stage = _FF.tryNow);
+    if (mounted) _next();
   }
 
   void _back() {
-    if (_stage == _FF.tryNow) return setState(() => _stage = _FF.configure);
     if (_step > 0) return setState(() => _step--);
     setState(() {
       _stage = _FF.choose;
@@ -398,28 +394,17 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     });
   }
 
-  void _start() {
-    HapticFeedback.heavyImpact();
-    s.lockFirstShield(_durations[_dur]);
-    setState(() => _stage = _FF.locking);
-    _lock.forward(from: 0);
-    Future.delayed(const Duration(milliseconds: 3400), () {
-      if (mounted) _next();
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = _t;
     final color = t?.color ?? OC.blue;
-    final minutes = _durations[_dur];
     return Scaffold(
       backgroundColor: OC.bg,
       body: Stack(children: [
         SafeArea(
           child: Column(children: [
             Row(children: [
-              if (_stage == _FF.configure || _stage == _FF.tryNow)
+              if (_stage == _FF.configure)
                 Pressable(
                   onTap: _back,
                   child: const Padding(
@@ -427,7 +412,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                     child: Icon(Icons.arrow_back_rounded, size: 22, color: OC.inkSoft),
                   ),
                 ),
-              Expanded(child: _TopBar(onSkip: _stage == _FF.locking ? null : _next)),
+              Expanded(child: _TopBar(onSkip: _next)),
             ]),
             SizedBox(
               height: 84,
@@ -453,27 +438,15 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                               : 'Shield ${_step + 1} of ${_plans.length} · when should Oru guard it?',
                           style: oText(14, c: OC.inkSoft, w: FontWeight.w700)),
                     ]),
-                  _FF.tryNow => Column(key: const ValueKey('c'), children: [
-                      Text('Try it now?', style: oText(26)),
-                      const SizedBox(height: 4),
-                      Text('Lock ${appSummary(_apps)} for a bit.',
-                          style: oText(14, c: OC.inkSoft, w: FontWeight.w700)),
-                    ]),
-                  _FF.locking => Column(key: const ValueKey('d'), children: [
-                      CountMinutes(minutes, style: oText(34, c: color, w: FontWeight.w900, h: 1.1)),
-                      Text('of focus, protected by Oru',
-                          style: oText(14, c: OC.inkSoft, w: FontWeight.w700)),
-                    ]),
                 },
               ),
             ),
-            Expanded(child: _stageArea(t, color, minutes)),
+            Expanded(child: _stageArea(t, color)),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 350),
               child: switch (_stage) {
                 _FF.configure => _configure(),
-                _FF.tryNow => _tryNow(color, minutes),
-                _ => const SizedBox(key: ValueKey('none'), height: 16),
+                _FF.choose => const SizedBox(key: ValueKey('none'), height: 16),
               },
             ),
           ]),
@@ -600,46 +573,6 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     );
   }
 
-  /// Optional: lock the first shield's apps right now.
-  Widget _tryNow(Color color, int minutes) => Padding(
-        key: const ValueKey('try'),
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-        child: Column(children: [
-          Text('For how long?', style: oText(13, c: OC.inkSoft, w: FontWeight.w800)),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(22)),
-            child: Segments(
-              labels: [for (final d in _durations) fmtMin(d)],
-              index: _dur,
-              color: color,
-              onTap: (i) {
-                HapticFeedback.selectionClick();
-                setState(() => _dur = i);
-              },
-            ),
-          ),
-          const SizedBox(height: 16),
-          PillButton(
-            label: 'Lock them for ${fmtMin(minutes)}',
-            icon: Icons.shield_rounded,
-            color: color,
-            width: double.infinity,
-            height: 56,
-            onTap: _start,
-          ),
-          Pressable(
-            onTap: _next,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text('Not now, the schedules are enough',
-                  style: oText(14, c: OC.muted, w: FontWeight.w800)),
-            ),
-          ),
-        ]),
-      );
-
   Widget _sheet() {
     final mq = MediaQuery.of(context);
     return Container(
@@ -732,7 +665,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     );
   }
 
-  Widget _stageArea(ShieldTemplate? c, Color color, int minutes) {
+  Widget _stageArea(ShieldTemplate? c, Color color) {
     return LayoutBuilder(builder: (context, box) {
       final w = box.maxWidth, h = box.maxHeight;
       final center = Offset(w / 2, h * 0.5);
@@ -745,7 +678,6 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
         builder: (context, _) {
           final k = Curves.easeInOutBack.transform(_lock.value);
           final ring = Curves.easeOutCubic.transform(((_lock.value - 0.3) / 0.7).clamp(0.0, 1.0));
-          final fill = _stage == _FF.locking ? (minutes / 150).clamp(0.0, 0.92) * ring : 0.0;
           return ClockBuilder(builder: (_, t) {
             return Stack(clipBehavior: Clip.none, children: [
               // Shield ring that draws itself around Oru.
@@ -760,9 +692,9 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                 child: Mascot(
                   silhouette: true,
                   pose: c?.pose ?? MascotPose.idle,
-                  face: _stage == _FF.locking ? MascotFace.happy : (c == null ? MascotFace.happy : MascotFace.dizzy),
+                  face: c == null ? MascotFace.happy : MascotFace.dizzy,
                   layers: [FillLayer(color, 1)],
-                  fill: fill,
+                  fill: 0,
                   slosh: 1 - ring,
                 ),
               ),
@@ -797,12 +729,6 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                       ),
                     );
                   }(),
-              if (_stage == _FF.locking && _lock.value > 0.6)
-                Positioned(
-                  left: center.dx,
-                  top: center.dy - radius * 0.55,
-                  child: SplashBurst(color: color),
-                ),
             ]);
           });
         },

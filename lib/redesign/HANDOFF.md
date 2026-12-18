@@ -134,8 +134,8 @@ After a competitor review (Opal, Brick; Waterllama for design):
   multi-select over `ShieldTemplate.all` (state.dart): Workday 9–5 Mon–Fri, Study time 8–10 PM Mon–Fri,
   Morning breather 7–9 AM daily, Wind down 10 PM–7 AM nightly, Family time 6–8 PM daily. None overlap.
   Each pick gets a setup step (start/end wheels, days, apps; on the phone apps must be picked, into native
-  selection `onboarding_<key>`, and the next step reuses the previous picks). Then an optional "Try it now?"
-  lock (the Quick shield gets the first shield's apps). Plans go to `starterPlans`; `createStarterShields()`
+  selection `onboarding_<key>`, and the next step reuses the previous picks). The "Try it now?" lock step was
+  removed (2026-12-18); the Quick shield still gets the first shield's apps. Plans go to `starterPlans`; `createStarterShields()`
   makes them after sign-up (non-strict). Templates also back the preview's sample shields and the
   challenges' `shieldById` (Deep Work Builder now uses Workday).
 - No overlapping schedules: `schedulesOverlap` / `weekSpans` / `OruvState.overlapping` (on or off shields
@@ -161,3 +161,17 @@ Challenges now keep score on their own (`challenge_tracking.dart`, tests in `tes
   `setChallengeNotifs` replaces pending `oruv.ch.*` reminders (next 4 days); Dart reschedules on load/resume.
 - Turning off a challenge's shield from home asks first. Settings has "Challenge reminders" (phone-only pref).
 - iOS can't see general phone use, only the apps a shield or the detox covers.
+
+## Native home on iPhone (2026-12-18)
+Home lagged because of the native views embedded in the Flutter page (confirmed: a build with Flutter
+placeholders instead scrolled smoothly). Home on the phone is now SwiftUI (`ios/Runner/OruvHome.swift`):
+- `OruvRootViewController` is the window root: SwiftUI home at the bottom, the FlutterViewController on top
+  with a transparent background. While home is the front route, Flutter's view ignores touches so they reach
+  home; when a sheet or page opens, touches go back to Flutter and home's animations pause.
+- Dart: `native/native_home.dart` sends a JSON snapshot over `oruv/home` (`update`, only when it changed),
+  `front` (home route is current) and `hide`; native sends `action` with a name (`start`, `shieldToggle`, ...).
+  `HomePage` keeps all the logic, sheets and toasts and renders a transparent Scaffold when `NativeHome.enabled`.
+  The web preview still uses the Flutter home, so keep the two in step when changing home.
+- Oru (`MascotPainter`), the dome, orbiting apps, cards and the hold button are ports of the Dart code.
+  Native type is SF Rounded for now (Nunito isn't bundled in the app).
+- To install on the phone, don't use `flutter install`: it uninstalls first and wipes the app's data.

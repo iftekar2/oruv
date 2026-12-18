@@ -16,6 +16,7 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A1C0FFEE0000000000000001 /* OruvShieldEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000002 /* OruvShieldEngine.swift */; };
+		A1C0FFEE00000000000000A1 /* OruvHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000A2 /* OruvHome.swift */; };
 		A1C0FFEE0000000000000003 /* OruvShieldCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000004 /* OruvShieldCore.swift */; };
 		A420026A309D6B0F00A066D7 /* ScreenTimeReportExtension.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = A420025E309D6B0F00A066D7 /* ScreenTimeReportExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A430006A309D6B0F00A066D7 /* ShieldConfigurationExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A430005E309D6B0F00A066D7 /* ShieldConfigurationExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -122,6 +123,7 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000002 /* OruvShieldEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OruvShieldEngine.swift; sourceTree = "<group>"; };
+		A1C0FFEE00000000000000A2 /* OruvHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OruvHome.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000004 /* OruvShieldCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OruvShieldCore.swift; sourceTree = "<group>"; };
 		A420025E309D6B0F00A066D7 /* ScreenTimeReportExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = ScreenTimeReportExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A430005E309D6B0F00A066D7 /* ShieldConfigurationExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShieldConfigurationExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -334,6 +336,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				A1C0FFEE0000000000000004 /* OruvShieldCore.swift */,
 				A1C0FFEE0000000000000002 /* OruvShieldEngine.swift */,
+				A1C0FFEE00000000000000A2 /* OruvHome.swift */,
 				74858FB11ED2DC5600515810 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -717,6 +720,7 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				A1C0FFEE0000000000000003 /* OruvShieldCore.swift in Sources */,
 				A1C0FFEE0000000000000001 /* OruvShieldEngine.swift in Sources */,
+				A1C0FFEE00000000000000A1 /* OruvHome.swift in Sources */,
 				74858FB01ED2DC5600515810 /* SceneDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 			);

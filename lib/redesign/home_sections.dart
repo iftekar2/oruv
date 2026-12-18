@@ -415,9 +415,15 @@ class ShieldCard extends StatelessWidget {
     final empty = sch.blockedCount == 0;
     final on = sch.enabled && !empty;
     final sub = on ? Colors.white.withValues(alpha: 0.85) : OC.inkSoft;
+    final s = OruvState.i;
+    // Switched on but not blocking right now: faded, so the running one stands out.
+    final running = s.session?.shield.id == sch.id || s.activeScheduled.contains(sch);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-      child: Pressable(
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 350),
+        opacity: on && !running ? 0.5 : 1,
+        child: Pressable(
         scale: 0.97,
         onTap: onEdit,
         child: AnimatedContainer(
@@ -500,6 +506,7 @@ class ShieldCard extends StatelessWidget {
             ),
           ]),
         ),
+      ),
       ),
     );
   }

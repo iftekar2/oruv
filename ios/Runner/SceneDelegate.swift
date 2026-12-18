@@ -15,7 +15,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let window = UIWindow(windowScene: windowScene)
     let storyboard = UIStoryboard(name: "Main", bundle: nil)
     if let flutterViewController = storyboard.instantiateInitialViewController() as? FlutterViewController {
-      window.rootViewController = flutterViewController
+      // Native home sits under the Flutter view (see OruvHome.swift).
+      window.rootViewController = OruvRootViewController(flutter: flutterViewController)
       self.window = window
       window.makeKeyAndVisible()
 
