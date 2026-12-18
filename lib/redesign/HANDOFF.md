@@ -130,11 +130,17 @@ After a competitor review (Opal, Brick; Waterllama for design):
   the switch opens the editor, the editor always requires apps, and starting a challenge asks for its shield's apps first.
 - Settings: "Delete account" (`OruvAuth.deleteAccount` → `delete_user_account` RPC; redesign tables cascade).
   Footer says "Oruv" in the live app.
-- Onboarding "Your day" page (`YourDayPage` in setup_pages.dart, after Smart Shields): wake-up and bedtime
-  wheels plus two switches. `createStarterShields()` (before `adoptOnboardingApps` in app_root `_enter`, and in
-  the preview's `_previewGo`) makes Morning shield (wake → +1h, every day) and Wind down (bed −1h → wake,
-  every night), not strict, blocking the onboarding picks; existing shields with those names are rescheduled.
-  Names match the challenge templates, so challenges find them. Wake/bed times aren't saved to the profile.
+- Onboarding first shields (2026-12-17, replaced the short-lived "Your day" page): the question sheet is
+  multi-select over `ShieldTemplate.all` (state.dart): Workday 9–5 Mon–Fri, Study time 8–10 PM Mon–Fri,
+  Morning breather 7–9 AM daily, Wind down 10 PM–7 AM nightly, Family time 6–8 PM daily. None overlap.
+  Each pick gets a setup step (start/end wheels, days, apps; on the phone apps must be picked, into native
+  selection `onboarding_<key>`, and the next step reuses the previous picks). Then an optional "Try it now?"
+  lock (the Quick shield gets the first shield's apps). Plans go to `starterPlans`; `createStarterShields()`
+  makes them after sign-up (non-strict). Templates also back the preview's sample shields and the
+  challenges' `shieldById` (Deep Work Builder now uses Workday).
+- No overlapping schedules: `schedulesOverlap` / `weekSpans` / `OruvState.overlapping` (on or off shields
+  both count; back-to-back is fine). Onboarding steps and the shield editor show a red note and refuse to
+  save; a new shield in the editor starts in the first free preset.
 - Still open from the review: daily
   time limits per app, Live Activity countdown, limited strict-mode exits (weekly pass), history view,
   challenge days completing automatically, notifications.

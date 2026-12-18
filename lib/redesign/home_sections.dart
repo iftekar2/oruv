@@ -548,6 +548,16 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
     super.initState();
     // Pick into a draft, so closing the sheet changes nothing.
     if (s.live) ShieldEngine.i.copySelection(_sh?.id ?? '__none__', OruvState.draftShieldId);
+    // A new shield starts in the first preset that's still free.
+    if (_sh == null && _clash != null) {
+      for (final p in [..._presets.skip(2), ..._presets.take(2)]) {
+        if (s.overlapping(start: p.$2, end: p.$3, days: _dayList) == null) {
+          _start = p.$2;
+          _end = p.$3;
+          break;
+        }
+      }
+    }
   }
 
   static const _presets = [
@@ -615,9 +625,20 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
     }
   }
 
+  /// Another shield this schedule would overlap. Shields never share time.
+  Shield? get _clash => _days.isEmpty || _start == _end
+      ? null
+      : s.overlapping(start: _start, end: _end, days: _dayList, except: _sh);
+
+  String get _clashNote {
+    final c = _clash!;
+    return 'Overlaps ${c.name} (${c.time}, ${c.days}). Pick another time or other days.';
+  }
+
   void _save() {
     if (_start == _end) return _toast('Start and end can’t be the same time');
     if (_days.isEmpty) return _toast('Pick at least one day');
+    if (_clash != null) return _toast('Overlaps ${_clash!.name}. Change the time or days.');
     if (_apps.isEmpty && (_sh?.domains ?? 0) == 0) return _toast('Choose at least one app to block');
     HapticFeedback.mediumImpact();
     final sh = _sh;
@@ -838,6 +859,12 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
                     padding: const EdgeInsets.fromLTRB(4, 8, 0, 0),
                     child: Text('Ends the next morning',
                         style: oText(12, c: OC.muted, w: FontWeight.w700)),
+                  ),
+                if (_clash != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 0, 0),
+                    child: Text(_clashNote,
+                        style: oText(12.5, c: const Color(0xFFE5484D), w: FontWeight.w800, h: 1.3)),
                   ),
                 section('Days'),
                 Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [

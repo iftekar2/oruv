@@ -351,6 +351,174 @@ const challengeColors = [
   Color(0xFF4338CA), // indigo
 ];
 
+/// A ready-made schedule. Onboarding offers these, challenges use them,
+/// and none of them overlap each other.
+class ShieldTemplate {
+  final String key;
+
+  /// How onboarding asks about it, and the shield it becomes.
+  final String focus, tagline, name;
+  final IconData icon;
+  final Color color;
+  final int start, end;
+  final List<int> days;
+  final MascotPose pose;
+  final MascotFace face;
+  final List<BlockApp> apps;
+
+  const ShieldTemplate({
+    required this.key,
+    required this.focus,
+    required this.tagline,
+    required this.name,
+    required this.icon,
+    required this.color,
+    required this.start,
+    required this.end,
+    required this.days,
+    required this.apps,
+    this.pose = MascotPose.idle,
+    this.face = MascotFace.happy,
+  });
+
+  static const all = [
+    ShieldTemplate(
+      key: 'deep',
+      focus: 'Deep work & career',
+      tagline: 'Get real work done',
+      name: 'Workday',
+      icon: Icons.laptop_mac_rounded,
+      color: Color(0xFF0EA5E9),
+      start: 9 * 60,
+      end: 17 * 60,
+      days: [1, 2, 3, 4, 5],
+      pose: MascotPose.laptop,
+      apps: [Apps.instagram, Apps.tiktok, Apps.youtube, Apps.x, Apps.reddit],
+    ),
+    ShieldTemplate(
+      key: 'study',
+      focus: 'Studying',
+      tagline: 'Stay with the material',
+      name: 'Study time',
+      icon: Icons.school_rounded,
+      color: Color(0xFFC026D3),
+      start: 20 * 60,
+      end: 22 * 60,
+      days: [1, 2, 3, 4, 5],
+      pose: MascotPose.idea,
+      apps: [Apps.instagram, Apps.tiktok, Apps.youtube, Apps.snapchat],
+    ),
+    ShieldTemplate(
+      key: 'morning',
+      focus: 'Mornings',
+      tagline: 'Start the day calm',
+      name: 'Morning breather',
+      icon: Icons.wb_sunny_rounded,
+      color: Color(0xFFEC4899),
+      start: 7 * 60,
+      end: 9 * 60,
+      days: [1, 2, 3, 4, 5, 6, 7],
+      pose: MascotPose.coffee,
+      apps: [Apps.instagram, Apps.tiktok, Apps.x],
+    ),
+    ShieldTemplate(
+      key: 'wind',
+      focus: 'Sleep',
+      tagline: 'No scrolling in bed',
+      name: 'Wind down',
+      icon: Icons.bedtime_rounded,
+      color: Color(0xFFCA8A04),
+      start: 22 * 60,
+      end: 7 * 60,
+      days: [1, 2, 3, 4, 5, 6, 7],
+      face: MascotFace.sleepy,
+      apps: [Apps.instagram, Apps.tiktok, Apps.youtube, Apps.netflix, Apps.reddit, Apps.twitch],
+    ),
+    ShieldTemplate(
+      key: 'family',
+      focus: 'Family & friends',
+      tagline: 'Be there for real',
+      name: 'Family time',
+      icon: Icons.favorite_rounded,
+      color: Color(0xFF65A30D),
+      start: 18 * 60,
+      end: 20 * 60,
+      days: [1, 2, 3, 4, 5, 6, 7],
+      pose: MascotPose.cheer,
+      apps: [Apps.instagram, Apps.tiktok, Apps.youtube],
+    ),
+  ];
+
+  static ShieldTemplate? byKey(String key) => all.where((t) => t.key == key).firstOrNull;
+
+  Shield toShield({bool enabled = true}) => Shield(
+        id: key,
+        name: name,
+        color: color,
+        apps: apps,
+        pose: pose,
+        face: face,
+        startMinute: start,
+        endMinute: end,
+        dayList: days,
+        enabled: enabled,
+      );
+}
+
+/// A shield being set up in onboarding: a template with the user's times,
+/// days and apps.
+class StarterPlan {
+  StarterPlan(this.template)
+      : start = template.start,
+        end = template.end,
+        days = {...template.days},
+        apps = template.apps;
+  final ShieldTemplate template;
+  int start, end;
+  Set<int> days;
+  List<BlockApp> apps;
+
+  /// Whether the user picked their own apps (on the phone, the template's
+  /// stand-in logos can't be blocked).
+  bool picked = false;
+
+  List<int> get dayList => days.toList()..sort();
+}
+
+/// The week as minutes from Monday 00:00, split into the spans a schedule
+/// covers. Overnight windows belong to the day they start on, and Sunday
+/// night wraps into Monday morning.
+List<(int, int)> weekSpans(int start, int end, List<int> days) {
+  const week = 7 * 1440;
+  var len = (end - start + 1440) % 1440;
+  if (len == 0) len = 1440;
+  final out = <(int, int)>[];
+  for (final d in days) {
+    final a = (d - 1) * 1440 + start;
+    final b = a + len;
+    if (b <= week) {
+      out.add((a, b));
+    } else {
+      out
+        ..add((a, week))
+        ..add((0, b - week));
+    }
+  }
+  return out;
+}
+
+/// Whether two schedules share any minute of the week. Back-to-back
+/// windows (one ends at 9:00, the next starts at 9:00) don't overlap.
+bool schedulesOverlap(int s1, int e1, List<int> d1, int s2, int e2, List<int> d2) {
+  final a = weekSpans(s1, e1, d1), b = weekSpans(s2, e2, d2);
+  for (final x in a) {
+    for (final y in b) {
+      if (x.$1 < y.$2 && y.$1 < x.$2) return true;
+    }
+  }
+  return false;
+}
+
 /// Shield colours, picked to stay clear of [challengeColors]. Ordered so
 /// shields made one after another look clearly different.
 const shieldPalette = [
@@ -961,70 +1129,75 @@ class OruvState extends ChangeNotifier {
     startShield(shield: quick, apps: quick.apps, minutes: m, strict: false, start: at);
   }
 
-  /// Wake-up and bedtime from onboarding, in minutes from midnight. They
-  /// become the starter Morning and Wind down shields once there's an account.
-  int wakeMinute = 7 * 60;
-  int bedMinute = 23 * 60;
-  bool wantMorning = true;
-  bool wantWindDown = true;
+  /// Shields planned in onboarding, before there's an account. Each one's
+  /// apps are picked into the native selection `onboarding_<key>`.
+  List<StarterPlan> starterPlans = [];
 
-  /// Set once the user has answered the "Your day" page.
-  bool dayPlanned = false;
+  /// Native selection id for a planned shield's apps.
+  static String planSelectionId(String key) => 'onboarding_$key';
 
-  /// The Morning shield covers the first hour after waking up.
-  (int, int) get morningWindow => (wakeMinute, (wakeMinute + 60) % 1440);
+  /// The first shield that overlaps the given schedule, if any. Every
+  /// scheduled shield counts, on or off, so switching one on never clashes.
+  /// [except] is the shield being edited; [ignoreNames] skips shields that
+  /// are about to be replaced.
+  Shield? overlapping({
+    required int start,
+    required int end,
+    required List<int> days,
+    Shield? except,
+    Set<String> ignoreNames = const {},
+  }) {
+    for (final sh in shields) {
+      if (identical(sh, except) || !sh.scheduled || ignoreNames.contains(sh.name)) continue;
+      if (schedulesOverlap(start, end, days, sh.startMinute!, sh.endMinute!, sh.dayList)) return sh;
+    }
+    return null;
+  }
 
-  /// Wind down starts an hour before bed and runs until wake-up.
-  (int, int) get windDownWindow => ((bedMinute - 60 + 1440) % 1440, wakeMinute);
-
-  /// Makes (or, if they exist, reschedules) the Morning and Wind down shields
-  /// from the "Your day" answers. They block the apps picked in onboarding.
-  /// Call before [adoptOnboardingApps], which uses up those picks.
+  /// Makes (or, if one with the same name exists, reschedules) the shields
+  /// planned in onboarding. Call before [adoptOnboardingApps].
   Future<void> createStarterShields() async {
-    if (!dayPlanned) return;
-    dayPlanned = false;
-    final made = <Shield>[];
-    for (final (id, want, win) in [
-      ('morning', wantMorning, morningWindow),
-      ('wind', wantWindDown, windDownWindow),
-    ]) {
-      if (!want) continue;
-      final tpl = _defaultShields().firstWhere((t) => t.id == id);
-      var sh = shields.where((x) => x.name == tpl.name).firstOrNull;
+    final plans = starterPlans;
+    starterPlans = [];
+    if (plans.isEmpty) return;
+    final made = <(Shield, StarterPlan)>[];
+    for (final p in plans) {
+      final t = p.template;
+      var sh = shields.where((x) => x.name == t.name).firstOrNull;
       if (sh == null) {
         sh = Shield(
-          id: live ? newUuid() : tpl.id,
-          name: tpl.name,
-          color: freeColors.contains(tpl.color) ? tpl.color : nextShieldColor(),
-          apps: live ? const [] : (onboardingApps.isNotEmpty ? onboardingApps : tpl.apps),
-          pose: tpl.pose,
-          face: tpl.face,
-          dayList: const [1, 2, 3, 4, 5, 6, 7],
+          id: live ? newUuid() : t.key,
+          name: t.name,
+          color: freeColors.contains(t.color) ? t.color : nextShieldColor(),
+          apps: live ? const [] : p.apps,
+          pose: t.pose,
+          face: t.face,
           // Nobody chose strict for these, so they start gentle.
           strict: false,
           sortOrder: shields.length + 1,
         );
         shields.add(sh);
+      } else if (!live) {
+        sh.apps = p.apps;
       }
       sh
-        ..startMinute = win.$1
-        ..endMinute = win.$2
+        ..startMinute = p.start
+        ..endMinute = p.end
+        ..dayList = p.dayList
         ..enabled = true;
-      made.add(sh);
+      made.add((sh, p));
     }
     _trackWindows();
     notifyListeners();
-    if (!live || made.isEmpty) return;
+    if (!live) return;
     try {
-      if (onboardingApps.isNotEmpty) {
-        for (final sh in made) {
-          final sel = await _engine.copySelection(onboardingShieldId, sh.id);
-          sh.apps = BlockApp.fromSelection(sel);
-          sh.domains = sel.domains;
-        }
+      for (final (sh, p) in made) {
+        final sel = await _engine.copySelection(planSelectionId(p.template.key), sh.id);
+        sh.apps = BlockApp.fromSelection(sel);
+        sh.domains = sel.domains;
       }
       await _pushShields();
-      for (final sh in made) {
+      for (final (sh, _) in made) {
         await _repo.upsertShield(sh.toRow());
       }
       _trackWindows();
@@ -1109,35 +1282,10 @@ class OruvState extends ChangeNotifier {
         apps: [Apps.instagram, Apps.tiktok, Apps.youtube],
       );
 
+  /// The preview's sample shields.
   static List<Shield> _defaultShields() => [
-        Shield(
-          id: 'morning',
-          name: 'Morning shield',
-          color: shieldPalette[1],
-          pose: MascotPose.coffee,
-          apps: [Apps.instagram, Apps.tiktok, Apps.x],
-          time: '7:00 – 9:00 AM',
-          days: 'Every day',
-        ),
-        Shield(
-          id: 'deep',
-          name: 'Deep work',
-          color: shieldPalette[2],
-          pose: MascotPose.laptop,
-          apps: [Apps.instagram, Apps.tiktok, Apps.youtube, Apps.x, Apps.reddit],
-          time: '10:00 – 10:50 AM',
-          days: 'Mon – Fri',
-          enabled: false,
-        ),
-        Shield(
-          id: 'wind',
-          name: 'Wind down',
-          color: shieldPalette[3],
-          face: MascotFace.sleepy,
-          apps: [Apps.instagram, Apps.tiktok, Apps.youtube, Apps.netflix, Apps.reddit, Apps.twitch],
-          time: '10:00 PM – 7:00 AM',
-          days: 'Every night',
-        ),
+        for (final key in const ['morning', 'deep', 'wind'])
+          ShieldTemplate.byKey(key)!.toShield(enabled: key != 'deep'),
       ];
 
   static List<Challenge> _defaultChallenges() => [
@@ -1149,11 +1297,11 @@ class OruvState extends ChangeNotifier {
           pose: MascotPose.coffee,
           face: MascotFace.happy,
           shieldId: 'morning',
-          rule: 'Your Morning shield runs from wake-up until 9 AM and you don’t end it early.',
+          rule: 'Your Morning breather runs from wake-up until 9 AM and you don’t end it early.',
           why: 'Checking your phone first thing hands your attention to other people’s '
               'priorities. A calm first hour makes the rest of the day easier to steer.',
           steps: const [
-            (Icons.wb_sunny_rounded, 'We switch on your Morning shield (7 – 9 AM).'),
+            (Icons.wb_sunny_rounded, 'We switch on your Morning breather (7 – 9 AM).'),
             (Icons.lock_rounded, 'Your social apps stay locked until 9 AM.'),
             (Icons.check_circle_rounded, 'Make it to 9 without ending it and the day counts.'),
           ],
@@ -1186,7 +1334,7 @@ class OruvState extends ChangeNotifier {
           why: 'Hard work needs long stretches without interruptions. One protected '
               'block a day adds up to 8+ hours of real focus over the challenge.',
           steps: const [
-            (Icons.laptop_mac_rounded, 'We switch on your Deep work shield.'),
+            (Icons.laptop_mac_rounded, 'We switch on your Workday shield.'),
             (Icons.shield_rounded, 'Or start any shield of 50 minutes or more.'),
             (Icons.check_circle_rounded, 'Finish it before noon and the day counts.'),
           ],
@@ -1242,11 +1390,7 @@ class OruvState extends ChangeNotifier {
 
   void reset() {
     goal = 150;
-    wakeMinute = 7 * 60;
-    bedMinute = 23 * 60;
-    wantMorning = true;
-    wantWindDown = true;
-    dayPlanned = false;
+    starterPlans = [];
     streak = 1;
     age = null;
     screenTime = null;
@@ -1284,12 +1428,12 @@ class OruvState extends ChangeNotifier {
   }
 
   /// Challenges name their shield by template key ('morning', 'deep',
-  /// 'wind'). On the phone the shield is found by name, or made the first
+  /// 'wind'; see [ShieldTemplate]). On the phone the shield is found by name, or made the first
   /// time it's needed (with no apps yet: the user picks them).
   Shield shieldById(String id) {
     final direct = _shieldOrNull(id);
     if (direct != null) return direct;
-    final tpl = _defaultShields().where((s) => s.id == id).firstOrNull;
+    final tpl = ShieldTemplate.byKey(id)?.toShield();
     if (tpl == null) return quick;
     final byName = shields.where((s) => s.name == tpl.name).firstOrNull;
     if (byName != null) return byName;

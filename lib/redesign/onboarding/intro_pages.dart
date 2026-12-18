@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../home_sections.dart';
 import '../mascot.dart';
 import '../native/shield_engine.dart';
 import '../shield_widgets.dart';
@@ -248,63 +249,32 @@ class FirstFocusPage extends StatefulWidget {
   State<FirstFocusPage> createState() => _FirstFocusPageState();
 }
 
-enum _FF { choose, setup, locking }
+enum _FF { choose, configure, tryNow, locking }
 
-typedef _Choice = (String, String, String, IconData, Color, MascotPose, MascotFace);
-
-/// "Your first shield": pick what to protect, see the apps that pull you
-/// away, choose how long, and watch Oru lock them. A small rehearsal of what
-/// home does every day.
+/// "Your first shields": pick everything worth protecting, set each one's
+/// time, days and apps (starting from a ready-made schedule), then
+/// optionally lock the apps right away and watch Oru guard them.
 class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProviderStateMixin {
+  final s = OruvState.i;
   _FF _stage = _FF.choose;
-  int? _pick;
+  final Set<String> _picks = {};
+  List<StarterPlan> _plans = [];
+  int _step = 0;
   int _dur = 1;
   bool _sheetUp = false;
   late final AnimationController _lock =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
 
   static const _durations = [25, 50, 90];
-  static const List<_Choice> _choices = [
-    ('Deep work & career', 'deep work', 'Get real work done', Icons.laptop_mac_rounded,
-        Color(0xFF1273EB), MascotPose.laptop, MascotFace.happy),
-    ('Studying', 'study time', 'Stay with the material', Icons.school_rounded,
-        Color(0xFF7C5CFC), MascotPose.idea, MascotFace.happy),
-    ('Mornings', 'mornings', 'Start the day calm', Icons.wb_sunny_rounded,
-        Color(0xFFF97316), MascotPose.coffee, MascotFace.happy),
-    ('Sleep', 'sleep', 'No scrolling in bed', Icons.bedtime_rounded,
-        Color(0xFF4338CA), MascotPose.idle, MascotFace.sleepy),
-    ('Family & friends', 'family time', 'Be there for real', Icons.favorite_rounded,
-        Color(0xFFF0628F), MascotPose.cheer, MascotFace.happy),
-  ];
-  List<BlockApp> _apps = OruvState.i.onboardingApps.isNotEmpty
-      ? OruvState.i.onboardingApps
-      : const [Apps.instagram, Apps.tiktok, Apps.youtube];
-  bool _picked = OruvState.i.onboardingApps.isNotEmpty;
+  static const _dayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
-  /// Picks the user's own distractions with Apple's picker. They become the
-  /// Quick shield's apps once the account exists.
-  Future<void> _chooseApps() async {
-    HapticFeedback.selectionClick();
-    final s = OruvState.i;
-    if (ShieldEngine.i.supported && !await ShieldEngine.i.authorized()) {
-      final ok = await s.requestScreenTime();
-      if (!ok || !mounted) return;
-    }
-    if (!mounted) return;
-    final p = await showAppPicker(
-      context,
-      initial: _picked ? _apps : const [],
-      title: 'Your distractions',
-      cta: 'Done',
-      shieldId: OruvState.onboardingShieldId,
-    );
-    if (p == null || !mounted) return;
-    setState(() {
-      _picked = p.isNotEmpty;
-      _apps = p.isNotEmpty ? p : const [Apps.instagram, Apps.tiktok, Apps.youtube];
-    });
-    s.onboardingApps = p;
-  }
+  StarterPlan? get _plan => _plans.isEmpty ? null : _plans[_stage == _FF.configure ? _step : 0];
+  ShieldTemplate? get _t => _plan?.template;
+  List<BlockApp> get _apps => _plan?.apps ?? const [Apps.instagram, Apps.tiktok, Apps.youtube];
+
+  /// On the phone the stand-in logos can't be blocked, so each shield needs
+  /// the user's own picks.
+  bool get _needsPicks => ShieldEngine.i.supported && !(_plan?.picked ?? false);
 
   @override
   void initState() {
@@ -322,26 +292,115 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
 
   void _next() => Navigator.pushReplacement(context, fadeRoute(const ShieldsPage()));
 
+  /// From the question sheet to the first shield's setup.
   void _continue() {
     HapticFeedback.mediumImpact();
-    OruvState.i.mainFocus = _choices[_pick!].$1;
+    _plans = [
+      for (final t in ShieldTemplate.all)
+        if (_picks.contains(t.key)) StarterPlan(t),
+    ];
+    s.mainFocus = _plans.first.template.focus;
     setState(() {
       _sheetUp = false;
-      _stage = _FF.setup;
+      _step = 0;
+      _stage = _FF.configure;
     });
   }
 
-  /// On the phone the stand-in logos can't be blocked, so locking needs the
-  /// user's own picks first.
-  bool get _needsPicks => ShieldEngine.i.supported && !_picked;
-
-  Future<void> _start() async {
-    if (_needsPicks) {
-      await _chooseApps();
-      if (!mounted || _needsPicks) return;
+  /// Why this shield can't be saved yet, if anything.
+  String? _problem(int i) {
+    final p = _plans[i];
+    if (p.days.isEmpty) return 'Pick at least one day';
+    if (p.start == p.end) return 'Start and end can’t be the same time';
+    for (var j = 0; j < _plans.length; j++) {
+      final q = _plans[j];
+      if (j == i || q.days.isEmpty) continue;
+      if (schedulesOverlap(p.start, p.end, p.dayList, q.start, q.end, q.dayList)) {
+        return 'Overlaps your ${q.template.name} (${fmtRange(q.start, q.end)}). Change the time or days.';
+      }
     }
+    final other = s.overlapping(
+      start: p.start,
+      end: p.end,
+      days: p.dayList,
+      ignoreNames: {for (final q in _plans) q.template.name},
+    );
+    if (other != null) return 'Overlaps your ${other.name} (${other.time}). Change the time or days.';
+    return null;
+  }
+
+  Future<void> _pickTime(bool start) async {
+    final p = _plan!;
+    final v = await showTimeWheel(context, start ? 'Starts' : 'Ends', start ? p.start : p.end, p.template.color);
+    if (v == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    setState(() => start ? p.start = v : p.end = v);
+  }
+
+  Future<void> _chooseApps() async {
+    HapticFeedback.selectionClick();
+    final p = _plan!;
+    if (ShieldEngine.i.supported && !await ShieldEngine.i.authorized()) {
+      final ok = await s.requestScreenTime();
+      if (!ok || !mounted) return;
+    }
+    if (!mounted) return;
+    final picked = await showAppPicker(
+      context,
+      initial: p.apps,
+      title: '${p.template.name} blocks',
+      cta: 'Done',
+      shieldId: OruvState.planSelectionId(p.template.key),
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    setState(() {
+      p.apps = picked;
+      p.picked = true;
+    });
+  }
+
+  /// Next shield, or on to "Try it now" after the last one.
+  Future<void> _saveStep() async {
+    if (_needsPicks) return _chooseApps();
+    if (_problem(_step) != null) return;
+    HapticFeedback.mediumImpact();
+    if (_step + 1 < _plans.length) {
+      final prev = _plans[_step], next = _plans[_step + 1];
+      // Start the next shield with the same apps; most people block the same few.
+      if (!next.picked && prev.picked) {
+        next
+          ..apps = prev.apps
+          ..picked = true;
+        if (ShieldEngine.i.supported) {
+          await ShieldEngine.i.copySelection(
+              OruvState.planSelectionId(prev.template.key), OruvState.planSelectionId(next.template.key));
+        }
+      }
+      if (mounted) setState(() => _step++);
+      return;
+    }
+    s.starterPlans = _plans;
+    // The Quick shield starts with the first shield's apps.
+    final first = _plans.first;
+    s.onboardingApps = first.apps;
+    if (ShieldEngine.i.supported) {
+      await ShieldEngine.i.copySelection(OruvState.planSelectionId(first.template.key), OruvState.onboardingShieldId);
+    }
+    if (mounted) setState(() => _stage = _FF.tryNow);
+  }
+
+  void _back() {
+    if (_stage == _FF.tryNow) return setState(() => _stage = _FF.configure);
+    if (_step > 0) return setState(() => _step--);
+    setState(() {
+      _stage = _FF.choose;
+      _sheetUp = true;
+    });
+  }
+
+  void _start() {
     HapticFeedback.heavyImpact();
-    OruvState.i.lockFirstShield(_durations[_dur]);
+    s.lockFirstShield(_durations[_dur]);
     setState(() => _stage = _FF.locking);
     _lock.forward(from: 0);
     Future.delayed(const Duration(milliseconds: 3400), () {
@@ -351,15 +410,25 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
-    final c = _pick == null ? null : _choices[_pick!];
-    final color = c?.$5 ?? OC.blue;
+    final t = _t;
+    final color = t?.color ?? OC.blue;
     final minutes = _durations[_dur];
     return Scaffold(
       backgroundColor: OC.bg,
       body: Stack(children: [
         SafeArea(
           child: Column(children: [
-            _TopBar(onSkip: _stage == _FF.locking ? null : _next),
+            Row(children: [
+              if (_stage == _FF.configure || _stage == _FF.tryNow)
+                Pressable(
+                  onTap: _back,
+                  child: const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 8, 8, 8),
+                    child: Icon(Icons.arrow_back_rounded, size: 22, color: OC.inkSoft),
+                  ),
+                ),
+              Expanded(child: _TopBar(onSkip: _stage == _FF.locking ? null : _next)),
+            ]),
             SizedBox(
               height: 84,
               child: AnimatedSwitcher(
@@ -373,20 +442,24 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                 ),
                 child: switch (_stage) {
                   _FF.choose => Column(key: const ValueKey('a'), children: [
-                      Text('Your first shield', style: oText(26)),
+                      Text('Your first shields', style: oText(26)),
                     ]),
-                  _FF.setup => Column(key: const ValueKey('b'), children: [
-                      Text('Shield your ${c!.$2}', style: oText(26)),
+                  _FF.configure => Column(key: ValueKey('b$_step'), children: [
+                      Text(t!.name, style: oText(26)),
                       const SizedBox(height: 4),
                       Text(
-                          _picked
-                              ? 'Your picks. Lock them for a bit.'
-                              : _needsPicks
-                                  ? 'Pick the apps that pull you away.'
-                                  : 'These apps pull you away. Lock them for a bit.',
+                          _plans.length == 1
+                              ? 'When should Oru guard it?'
+                              : 'Shield ${_step + 1} of ${_plans.length} · when should Oru guard it?',
                           style: oText(14, c: OC.inkSoft, w: FontWeight.w700)),
                     ]),
-                  _FF.locking => Column(key: const ValueKey('c'), children: [
+                  _FF.tryNow => Column(key: const ValueKey('c'), children: [
+                      Text('Try it now?', style: oText(26)),
+                      const SizedBox(height: 4),
+                      Text('Lock ${appSummary(_apps)} for a bit.',
+                          style: oText(14, c: OC.inkSoft, w: FontWeight.w700)),
+                    ]),
+                  _FF.locking => Column(key: const ValueKey('d'), children: [
                       CountMinutes(minutes, style: oText(34, c: color, w: FontWeight.w900, h: 1.1)),
                       Text('of focus, protected by Oru',
                           style: oText(14, c: OC.inkSoft, w: FontWeight.w700)),
@@ -394,53 +467,14 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                 },
               ),
             ),
-            Expanded(child: _stageArea(c, color, minutes)),
+            Expanded(child: _stageArea(t, color, minutes)),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 350),
-              child: _stage == _FF.setup
-                  ? Padding(
-                      key: const ValueKey('ctl'),
-                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                      child: Column(children: [
-                        if (!_needsPicks) Pressable(
-                          onTap: _chooseApps,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-                            child: Row(mainAxisSize: MainAxisSize.min, children: [
-                              const Icon(Icons.apps_rounded, size: 18, color: OC.blue),
-                              const SizedBox(width: 6),
-                              Text(_picked ? '${appSummary(_apps)} · Change' : 'Choose your own apps',
-                                  style: oText(14, c: OC.blue, w: FontWeight.w800)),
-                            ]),
-                          ),
-                        ),
-                        Text('For how long?', style: oText(13, c: OC.inkSoft, w: FontWeight.w800)),
-                        const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(22)),
-                          child: Segments(
-                            labels: [for (final d in _durations) fmtMin(d)],
-                            index: _dur,
-                            color: color,
-                            onTap: (i) {
-                              HapticFeedback.selectionClick();
-                              setState(() => _dur = i);
-                            },
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        PillButton(
-                          label: _needsPicks ? 'Choose apps to lock' : 'Lock them for ${fmtMin(minutes)}',
-                          icon: _needsPicks ? Icons.apps_rounded : Icons.shield_rounded,
-                          color: color,
-                          width: double.infinity,
-                          height: 56,
-                          onTap: _start,
-                        ),
-                      ]),
-                    )
-                  : const SizedBox(key: ValueKey('none'), height: 16),
+              child: switch (_stage) {
+                _FF.configure => _configure(),
+                _FF.tryNow => _tryNow(color, minutes),
+                _ => const SizedBox(key: ValueKey('none'), height: 16),
+              },
             ),
           ]),
         ),
@@ -463,6 +497,149 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     );
   }
 
+  /// Time, days and apps for the shield at [_step].
+  Widget _configure() {
+    final p = _plan!;
+    final color = p.template.color;
+    final problem = _problem(_step);
+    final last = _step + 1 == _plans.length;
+    final ready = problem == null;
+    Widget timeChip(String label, int v, bool start) => Expanded(
+          child: Pressable(
+            scale: 0.97,
+            onTap: () => _pickTime(start),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+              decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(16)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: oText(12, c: OC.inkSoft, w: FontWeight.w800)),
+                Text(fmtClockMin(v), style: oText(18, w: FontWeight.w900)),
+              ]),
+            ),
+          ),
+        );
+    return Padding(
+      key: ValueKey('cfg$_step'),
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+      child: Column(children: [
+        Row(children: [
+          timeChip('Starts', p.start, true),
+          const SizedBox(width: 10),
+          timeChip(p.end <= p.start ? 'Ends (next day)' : 'Ends', p.end, false),
+        ]),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (var d = 1; d <= 7; d++)
+              Pressable(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => p.days.contains(d) ? p.days.remove(d) : p.days.add(d));
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: p.days.contains(d) ? color : OC.field,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(_dayLetters[d - 1],
+                      style: oText(13, c: p.days.contains(d) ? Colors.white : OC.inkSoft, w: FontWeight.w900)),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Pressable(
+          onTap: _chooseApps,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.apps_rounded, size: 18, color: OC.blue),
+              const SizedBox(width: 6),
+              Text(
+                  _needsPicks
+                      ? 'Choose the apps it blocks'
+                      : '${p.picked ? appSummary(p.apps) : 'Social & video apps'} · Change',
+                  style: oText(14, c: OC.blue, w: FontWeight.w800)),
+            ]),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          child: problem == null
+              ? const SizedBox(width: double.infinity, height: 8)
+              : Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 4),
+                  child: Text(problem,
+                      textAlign: TextAlign.center,
+                      style: oText(12.5, c: const Color(0xFFE5484D), w: FontWeight.w800, h: 1.3)),
+                ),
+        ),
+        const SizedBox(height: 8),
+        AnimatedOpacity(
+          duration: const Duration(milliseconds: 200),
+          opacity: ready || _needsPicks ? 1 : 0.4,
+          child: PillButton(
+            label: _needsPicks
+                ? 'Choose apps'
+                : last
+                    ? (_plans.length == 1 ? 'Save shield' : 'Save my shields')
+                    : 'Next: ${_plans[_step + 1].template.name}',
+            icon: _needsPicks ? Icons.apps_rounded : null,
+            color: color,
+            width: double.infinity,
+            height: 56,
+            onTap: ready || _needsPicks ? _saveStep : null,
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// Optional: lock the first shield's apps right now.
+  Widget _tryNow(Color color, int minutes) => Padding(
+        key: const ValueKey('try'),
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+        child: Column(children: [
+          Text('For how long?', style: oText(13, c: OC.inkSoft, w: FontWeight.w800)),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(color: OC.field, borderRadius: BorderRadius.circular(22)),
+            child: Segments(
+              labels: [for (final d in _durations) fmtMin(d)],
+              index: _dur,
+              color: color,
+              onTap: (i) {
+                HapticFeedback.selectionClick();
+                setState(() => _dur = i);
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
+          PillButton(
+            label: 'Lock them for ${fmtMin(minutes)}',
+            icon: Icons.shield_rounded,
+            color: color,
+            width: double.infinity,
+            height: 56,
+            onTap: _start,
+          ),
+          Pressable(
+            onTap: _next,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text('Not now, the schedules are enough',
+                  style: oText(14, c: OC.muted, w: FontWeight.w800)),
+            ),
+          ),
+        ]),
+      );
+
   Widget _sheet() {
     final mq = MediaQuery.of(context);
     return Container(
@@ -482,37 +659,36 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
           decoration: BoxDecoration(color: const Color(0xFFDDE3EA), borderRadius: BorderRadius.circular(3)),
         ),
         const SizedBox(height: 16),
-        Text('What do you want to protect first?', textAlign: TextAlign.center, style: oText(20, h: 1.2)),
+        Text('What do you want to protect?', textAlign: TextAlign.center, style: oText(20, h: 1.2)),
         const SizedBox(height: 4),
-        Text('You can add more shields later.',
+        Text('Pick all that apply. Each one gets its own shield.',
             style: oText(13, c: OC.muted, w: FontWeight.w700)),
         const SizedBox(height: 16),
-        for (var i = 0; i < _choices.length; i++) _choiceCard(i),
+        for (final t in ShieldTemplate.all) _choiceCard(t),
         const SizedBox(height: 8),
         AnimatedOpacity(
           duration: const Duration(milliseconds: 200),
-          opacity: _pick == null ? 0.4 : 1,
+          opacity: _picks.isEmpty ? 0.4 : 1,
           child: PillButton(
-            label: 'Continue',
-            color: _pick == null ? OC.ink : _choices[_pick!].$5,
+            label: _picks.length < 2 ? 'Continue' : 'Set up ${_picks.length} shields',
+            color: OC.blue,
             width: double.infinity,
-            onTap: _pick == null ? null : _continue,
+            onTap: _picks.isEmpty ? null : _continue,
           ),
         ),
       ]),
     );
   }
 
-  Widget _choiceCard(int i) {
-    final c = _choices[i];
-    final on = _pick == i;
+  Widget _choiceCard(ShieldTemplate t) {
+    final on = _picks.contains(t.key);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
           HapticFeedback.selectionClick();
-          setState(() => _pick = i);
+          setState(() => on ? _picks.remove(t.key) : _picks.add(t.key));
         },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
@@ -520,39 +696,33 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
           height: 60,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            color: on ? c.$5.withValues(alpha: 0.07) : Colors.white,
+            color: on ? t.color.withValues(alpha: 0.07) : Colors.white,
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: on ? c.$5 : const Color(0xFFE3E9F1), width: on ? 2 : 1.5),
+            border: Border.all(color: on ? t.color : const Color(0xFFE3E9F1), width: on ? 2 : 1.5),
           ),
           child: Row(children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: c.$5.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(c.$4, color: c.$5, size: 20),
-            ),
-            const SizedBox(width: 12),
+            Icon(t.icon, color: on ? t.color : OC.inkSoft, size: 22),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(c.$1, style: oText(15, w: FontWeight.w800)),
-                  Text(c.$3, style: oText(12, c: OC.muted, w: FontWeight.w700)),
+                  Text(t.focus, style: oText(15, w: FontWeight.w800)),
+                  Text('${t.tagline} · ${fmtRange(t.start, t.end)}',
+                      style: oText(12, c: OC.muted, w: FontWeight.w700)),
                 ],
               ),
             ),
+            // Square checkbox: several can be picked.
             AnimatedContainer(
               duration: const Duration(milliseconds: 220),
               width: 24,
               height: 24,
               decoration: BoxDecoration(
-                color: on ? c.$5 : Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: on ? c.$5 : const Color(0xFFCFD8E3), width: 2),
+                color: on ? t.color : Colors.white,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: on ? t.color : const Color(0xFFCFD8E3), width: 2),
               ),
               child: on ? const Icon(Icons.check_rounded, size: 15, color: Colors.white) : null,
             ),
@@ -562,13 +732,14 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     );
   }
 
-  Widget _stageArea(_Choice? c, Color color, int minutes) {
+  Widget _stageArea(ShieldTemplate? c, Color color, int minutes) {
     return LayoutBuilder(builder: (context, box) {
       final w = box.maxWidth, h = box.maxHeight;
       final center = Offset(w / 2, h * 0.5);
       final radius = math.min(w * 0.4, h * 0.44);
       const float = [Offset(0.16, 0.18), Offset(0.84, 0.26), Offset(0.2, 0.8)];
       const angles = [-math.pi / 2, math.pi / 6, math.pi * 5 / 6];
+      final picked = _plan?.picked ?? false;
       return AnimatedBuilder(
         animation: _lock,
         builder: (context, _) {
@@ -588,7 +759,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                 height: radius * 1.6,
                 child: Mascot(
                   silhouette: true,
-                  pose: c?.$6 ?? MascotPose.idle,
+                  pose: c?.pose ?? MascotPose.idle,
                   face: _stage == _FF.locking ? MascotFace.happy : (c == null ? MascotFace.happy : MascotFace.dizzy),
                   layers: [FillLayer(color, 1)],
                   fill: fill,
@@ -612,6 +783,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                           ..translate(p.dx - size / 2, p.dy - size / 2)
                           ..rotateZ(math.sin(t * 2.4 + i) * 0.1 * (1 - k)),
                         child: Enter(
+                          key: ValueKey('${_t?.key}-$i-${_apps[i].id}'),
                           delay: Duration(milliseconds: 150 + i * 120),
                           scale: 0.3,
                           curve: Curves.easeOutBack,
@@ -619,7 +791,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                             app: _apps[i],
                             size: size - 8 * k,
                             locked: _lock.value > 0.55,
-                            badge: _picked ? null : [9, 3, 12][i],
+                            badge: picked ? null : [9, 3, 12][i],
                           ),
                         ),
                       ),
@@ -713,7 +885,7 @@ class _ShieldsPageState extends State<ShieldsPage> {
 
   void _next(bool allowed) {
     OruvState.i.screenTimeAllowed = allowed;
-    Navigator.pushReplacement(context, fadeRoute(const YourDayPage()));
+    Navigator.pushReplacement(context, waveRoute(const GoalPage()));
   }
 
   @override
