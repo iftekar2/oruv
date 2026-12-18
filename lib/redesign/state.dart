@@ -733,9 +733,10 @@ class OruvState extends ChangeNotifier {
     required List<BlockApp> apps,
     required int minutes,
     required bool strict,
+    DateTime? start,
   }) {
     shield.apps = apps;
-    final sess = ShieldSession(shield: shield, apps: apps, minutes: minutes, strict: strict, start: now());
+    final sess = ShieldSession(shield: shield, apps: apps, minutes: minutes, strict: strict, start: start ?? now());
     session = sess;
     breakUntil = null;
     _tick ??= Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
@@ -894,11 +895,11 @@ class OruvState extends ChangeNotifier {
     });
   }
 
-  /// Scheduled shields running right now: switched on and inside their
-  /// window (even before any apps are chosen, so home shows them as on).
+  /// Scheduled shields running right now: switched on, blocking something,
+  /// and inside their window.
   List<Shield> get activeScheduled {
     final n = now();
-    return [for (final sh in shields) if (sh.covers(n)) sh];
+    return [for (final sh in shields) if (sh.blockedCount > 0 && sh.covers(n)) sh];
   }
 
   /// What Oru is guarding: the running session first, else a scheduled window.
@@ -936,6 +937,102 @@ class OruvState extends ChangeNotifier {
   /// Apps picked during onboarding, before there's an account.
   static const onboardingShieldId = 'onboarding';
   List<BlockApp> onboardingApps = [];
+
+  /// The first shield locked in onboarding. There's no account yet at that
+  /// point, so it starts for real once there is, counted from the moment the
+  /// user tapped Lock.
+  int? pendingFirstMinutes;
+  DateTime? pendingFirstAt;
+
+  void lockFirstShield(int minutes) {
+    pendingFirstMinutes = minutes;
+    pendingFirstAt = now();
+  }
+
+  /// Starts the onboarding shield on the Quick shield, if it hasn't run out.
+  void startPendingFirstShield() {
+    final m = pendingFirstMinutes, at = pendingFirstAt;
+    pendingFirstMinutes = null;
+    pendingFirstAt = null;
+    if (m == null || at == null || session != null) return;
+    if (!live && onboardingApps.isNotEmpty) quick.apps = onboardingApps;
+    if (quick.blockedCount == 0) return;
+    if (!now().isBefore(at.add(Duration(minutes: m)))) return;
+    startShield(shield: quick, apps: quick.apps, minutes: m, strict: false, start: at);
+  }
+
+  /// Wake-up and bedtime from onboarding, in minutes from midnight. They
+  /// become the starter Morning and Wind down shields once there's an account.
+  int wakeMinute = 7 * 60;
+  int bedMinute = 23 * 60;
+  bool wantMorning = true;
+  bool wantWindDown = true;
+
+  /// Set once the user has answered the "Your day" page.
+  bool dayPlanned = false;
+
+  /// The Morning shield covers the first hour after waking up.
+  (int, int) get morningWindow => (wakeMinute, (wakeMinute + 60) % 1440);
+
+  /// Wind down starts an hour before bed and runs until wake-up.
+  (int, int) get windDownWindow => ((bedMinute - 60 + 1440) % 1440, wakeMinute);
+
+  /// Makes (or, if they exist, reschedules) the Morning and Wind down shields
+  /// from the "Your day" answers. They block the apps picked in onboarding.
+  /// Call before [adoptOnboardingApps], which uses up those picks.
+  Future<void> createStarterShields() async {
+    if (!dayPlanned) return;
+    dayPlanned = false;
+    final made = <Shield>[];
+    for (final (id, want, win) in [
+      ('morning', wantMorning, morningWindow),
+      ('wind', wantWindDown, windDownWindow),
+    ]) {
+      if (!want) continue;
+      final tpl = _defaultShields().firstWhere((t) => t.id == id);
+      var sh = shields.where((x) => x.name == tpl.name).firstOrNull;
+      if (sh == null) {
+        sh = Shield(
+          id: live ? newUuid() : tpl.id,
+          name: tpl.name,
+          color: freeColors.contains(tpl.color) ? tpl.color : nextShieldColor(),
+          apps: live ? const [] : (onboardingApps.isNotEmpty ? onboardingApps : tpl.apps),
+          pose: tpl.pose,
+          face: tpl.face,
+          dayList: const [1, 2, 3, 4, 5, 6, 7],
+          // Nobody chose strict for these, so they start gentle.
+          strict: false,
+          sortOrder: shields.length + 1,
+        );
+        shields.add(sh);
+      }
+      sh
+        ..startMinute = win.$1
+        ..endMinute = win.$2
+        ..enabled = true;
+      made.add(sh);
+    }
+    _trackWindows();
+    notifyListeners();
+    if (!live || made.isEmpty) return;
+    try {
+      if (onboardingApps.isNotEmpty) {
+        for (final sh in made) {
+          final sel = await _engine.copySelection(onboardingShieldId, sh.id);
+          sh.apps = BlockApp.fromSelection(sel);
+          sh.domains = sel.domains;
+        }
+      }
+      await _pushShields();
+      for (final sh in made) {
+        await _repo.upsertShield(sh.toRow());
+      }
+      _trackWindows();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('createStarterShields failed: $e');
+    }
+  }
 
   /// After sign-up, the apps picked in onboarding become the Quick shield's.
   Future<void> adoptOnboardingApps() async {
@@ -1145,6 +1242,11 @@ class OruvState extends ChangeNotifier {
 
   void reset() {
     goal = 150;
+    wakeMinute = 7 * 60;
+    bedMinute = 23 * 60;
+    wantMorning = true;
+    wantWindDown = true;
+    dayPlanned = false;
     streak = 1;
     age = null;
     screenTime = null;

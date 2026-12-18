@@ -14,6 +14,9 @@ const _pageBg = Color(0xFFF4F6F9);
 /// Set by the app shell: signs out and returns to the start.
 Future<void> Function()? onSignOut;
 
+/// Set by the app shell: deletes the account. False if it failed.
+Future<bool> Function()? onDeleteAccount;
+
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -234,9 +237,17 @@ class _SettingsPageState extends State<SettingsPage> {
                   showChevron: false,
                   onTap: _confirmReset,
                 ),
+                _Row(
+                  icon: Icons.delete_outline_rounded,
+                  iconColor: _red,
+                  title: 'Delete account',
+                  titleColor: _red,
+                  showChevron: false,
+                  onTap: _deleteAccount,
+                ),
               ]),
               const SizedBox(height: 22),
-              Center(child: Text('Oruv · preview build', style: oText(12, c: OC.muted, w: FontWeight.w700))),
+              Center(child: Text(s.live ? 'Oruv' : 'Oruv · preview build', style: oText(12, c: OC.muted, w: FontWeight.w700))),
             ]),
           ),
         ],
@@ -248,6 +259,32 @@ class _SettingsPageState extends State<SettingsPage> {
         padding: const EdgeInsets.fromLTRB(4, 26, 0, 8),
         child: Text(t, style: oText(14, c: OC.inkSoft, w: FontWeight.w800)),
       );
+
+  Future<void> _deleteAccount() async {
+    final ok = await showOSheet<bool>(context, builder: (ctx) {
+      return Column(children: [
+        Text('Delete your account?', style: oText(22)),
+        const SizedBox(height: 6),
+        Text(
+            'Your shields, history, streak and challenges are deleted for good, and Oru stops '
+            'blocking on this iPhone. This can’t be undone.',
+            textAlign: TextAlign.center,
+            style: oText(14, c: OC.inkSoft, w: FontWeight.w600, h: 1.35)),
+        const SizedBox(height: 18),
+        PillButton(label: 'Delete account', color: _red, width: double.infinity, onTap: () => Navigator.pop(ctx, true)),
+        const SizedBox(height: 4),
+        Pressable(
+          onTap: () => Navigator.pop(ctx, false),
+          child: Padding(padding: const EdgeInsets.all(12), child: Text('Keep my account', style: oText(14, c: OC.muted))),
+        ),
+      ]);
+    });
+    if (ok != true || !mounted) return;
+    final delete = onDeleteAccount;
+    if (!s.live || delete == null) return _toast('Account deleted (preview)');
+    final done = await delete();
+    if (!done && mounted) _toast('Couldn’t delete your account. Check your connection and try again.');
+  }
 
   Future<void> _signOut() async {
     final ok = await showOSheet<bool>(context, builder: (ctx) {

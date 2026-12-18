@@ -42,6 +42,7 @@ class _OruvAppState extends State<OruvApp> {
     super.initState();
     OruvState.i.live = true;
     settings.onSignOut = OruvAuth.signOut;
+    settings.onDeleteAccount = OruvAuth.deleteAccount;
     _authSub = _auth.onAuthStateChange.listen(_onAuth);
     _listenForLinks();
     if (_startSignedIn) {
@@ -82,7 +83,9 @@ class _OruvAppState extends State<OruvApp> {
     if (answered) await s.saveOnboarding();
     if (s.name.isNotEmpty) await s.saveName();
     await s.loadLive();
+    await s.createStarterShields();
     await s.adoptOnboardingApps();
+    s.startPendingFirstShield();
     _nav.currentState?.pushAndRemoveUntil(fadeRoute(const HomePage(), ms: 600), (_) => false);
   }
 

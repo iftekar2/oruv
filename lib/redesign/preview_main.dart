@@ -121,6 +121,7 @@ class _PreviewShell extends StatelessWidget {
       ('Permissions', () => _jump(const PermissionsPage())),
       ('First focus', () => _jump(const FirstFocusPage())),
       ('Smart Shields', () => _jump(const ShieldsPage())),
+      ('Your day', () => _jump(const YourDayPage())),
       ('Goal', () => _jump(const GoalPage())),
       ('Feel your best', () => _jump(const FeelBestPage())),
       ('Analyzing', () => _jump(const AnalyzingPage())),

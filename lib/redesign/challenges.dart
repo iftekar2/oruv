@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'home_sections.dart';
 import 'mascot.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -146,7 +147,16 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
 
   Challenge get c => widget.c;
 
-  void _start() {
+  Future<void> _start() async {
+    final id = c.shieldId;
+    if (id != null) {
+      // The challenge runs on a shield; it has to block something first.
+      final sh = s.shieldById(id);
+      if (sh.blockedCount == 0) {
+        final r = await showShieldEditor(context, shield: sh);
+        if (!mounted || r == null || sh.blockedCount == 0) return;
+      }
+    }
     HapticFeedback.heavyImpact();
     s.startChallenge(c);
     setState(() => _confetti++);

@@ -34,6 +34,26 @@ class OruvAuth {
     await GoogleAuthService.signOut();
     await Supabase.instance.client.auth.signOut();
   }
+
+  /// Deletes the account and everything saved with it (shields, sessions,
+  /// urges and challenges cascade from auth.users), then signs out, which
+  /// takes the app back to the start. False if the server refused.
+  static Future<bool> deleteAccount() async {
+    final auth = Supabase.instance.client.auth;
+    if (auth.currentUser == null) return false;
+    try {
+      await Supabase.instance.client.rpc('delete_user_account');
+    } catch (e) {
+      debugPrint('delete_user_account failed: $e');
+      return false;
+    }
+    await GoogleAuthService.signOut();
+    try {
+      // The user is gone on the server, so only the local session is left.
+      await auth.signOut(scope: SignOutScope.local);
+    } catch (_) {}
+    return true;
+  }
 }
 
 void _snack(BuildContext context, String msg, {bool error = true}) {

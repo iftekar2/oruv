@@ -331,8 +331,17 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     });
   }
 
-  void _start() {
+  /// On the phone the stand-in logos can't be blocked, so locking needs the
+  /// user's own picks first.
+  bool get _needsPicks => ShieldEngine.i.supported && !_picked;
+
+  Future<void> _start() async {
+    if (_needsPicks) {
+      await _chooseApps();
+      if (!mounted || _needsPicks) return;
+    }
     HapticFeedback.heavyImpact();
+    OruvState.i.lockFirstShield(_durations[_dur]);
     setState(() => _stage = _FF.locking);
     _lock.forward(from: 0);
     Future.delayed(const Duration(milliseconds: 3400), () {
@@ -369,7 +378,12 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                   _FF.setup => Column(key: const ValueKey('b'), children: [
                       Text('Shield your ${c!.$2}', style: oText(26)),
                       const SizedBox(height: 4),
-                      Text(_picked ? 'Your picks. Lock them for a bit.' : 'These apps pull you away. Lock them for a bit.',
+                      Text(
+                          _picked
+                              ? 'Your picks. Lock them for a bit.'
+                              : _needsPicks
+                                  ? 'Pick the apps that pull you away.'
+                                  : 'These apps pull you away. Lock them for a bit.',
                           style: oText(14, c: OC.inkSoft, w: FontWeight.w700)),
                     ]),
                   _FF.locking => Column(key: const ValueKey('c'), children: [
@@ -388,7 +402,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                       key: const ValueKey('ctl'),
                       padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
                       child: Column(children: [
-                        Pressable(
+                        if (!_needsPicks) Pressable(
                           onTap: _chooseApps,
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
@@ -417,8 +431,8 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
                         ),
                         const SizedBox(height: 16),
                         PillButton(
-                          label: 'Lock them for ${fmtMin(minutes)}',
-                          icon: Icons.shield_rounded,
+                          label: _needsPicks ? 'Choose apps to lock' : 'Lock them for ${fmtMin(minutes)}',
+                          icon: _needsPicks ? Icons.apps_rounded : Icons.shield_rounded,
                           color: color,
                           width: double.infinity,
                           height: 56,
@@ -699,7 +713,7 @@ class _ShieldsPageState extends State<ShieldsPage> {
 
   void _next(bool allowed) {
     OruvState.i.screenTimeAllowed = allowed;
-    Navigator.pushReplacement(context, waveRoute(const GoalPage()));
+    Navigator.pushReplacement(context, fadeRoute(const YourDayPage()));
   }
 
   @override

@@ -119,3 +119,22 @@ Home lagged after the Screen time card got its native report. Rules now in place
 ## Oru's fill (shares)
 - `AppState.shares` / `fillShares()` decide each shield's slice of Oru's body, the Protected today bar and tap-to-identify. Past the goal, slices are split by time (they never push each other out), and any shield with time keeps at least 5%.
 - In the filled silhouette Oru always shows both arms hanging (props sink into the fill and took an arm with them); held props only show in full colour.
+
+## Gap fixes (2026-12-17)
+After a competitor review (Opal, Brick; Waterllama for design):
+- Onboarding's first shield is real: "Lock them" records `lockFirstShield(minutes)`; after sign-up
+  `startPendingFirstShield()` (app_root `_enter`, preview `_previewGo`) starts the Quick shield, not strict,
+  timed from the Lock tap. On the phone, Lock first requires the user's own picks ("Choose apps to lock").
+  Apps aren't blocked between the Lock tap and sign-up.
+- Shields with no apps can't be on: `activeScheduled` skips them, ShieldCard shows "Choose apps to turn it on",
+  the switch opens the editor, the editor always requires apps, and starting a challenge asks for its shield's apps first.
+- Settings: "Delete account" (`OruvAuth.deleteAccount` → `delete_user_account` RPC; redesign tables cascade).
+  Footer says "Oruv" in the live app.
+- Onboarding "Your day" page (`YourDayPage` in setup_pages.dart, after Smart Shields): wake-up and bedtime
+  wheels plus two switches. `createStarterShields()` (before `adoptOnboardingApps` in app_root `_enter`, and in
+  the preview's `_previewGo`) makes Morning shield (wake → +1h, every day) and Wind down (bed −1h → wake,
+  every night), not strict, blocking the onboarding picks; existing shields with those names are rescheduled.
+  Names match the challenge templates, so challenges find them. Wake/bed times aren't saved to the profile.
+- Still open from the review: daily
+  time limits per app, Live Activity countdown, limited strict-mode exits (weekly pass), history view,
+  challenge days completing automatically, notifications.

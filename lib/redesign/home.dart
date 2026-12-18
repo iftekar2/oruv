@@ -321,7 +321,15 @@ class _HomePageState extends State<HomePage> {
                 child: ShieldCard(
                   sch: sch,
                   onEdit: () => _editShield(sch),
-                  onToggle: () {
+                  onToggle: () async {
+                    if (sch.blockedCount == 0) {
+                      // Nothing to block yet: pick apps first, then switch it on.
+                      await _editShield(sch);
+                      if (!mounted || sch.blockedCount == 0) return;
+                      if (!sch.enabled) s.toggleShield(sch);
+                      _toast('${sch.name} will block ${sch.blockedCount} apps · ${sch.time}');
+                      return;
+                    }
                     if (sch.enabled && sch.strict && sch.blockedCount > 0 && s.activeScheduled.contains(sch)) {
                       _toast('Strict mode: ${sch.name} stays on until ${sch.time?.split('–').last.trim() ?? 'it ends'}');
                       return;
@@ -406,12 +414,6 @@ class _HomePageState extends State<HomePage> {
             fontSize: 16,
             onTap: () => _editShield(sched),
           ),
-          if (sched.blockedCount == 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text('Nothing is blocked yet. Tap to choose apps.',
-                  style: oText(13, c: OC.muted, w: FontWeight.w700)),
-            ),
         ],
       );
     }

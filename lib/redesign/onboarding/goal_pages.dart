@@ -757,8 +757,12 @@ class _SaveProgressPageState extends State<SaveProgressPage> {
   bool _busy = false;
 
   /// The preview has no accounts: go straight home.
-  void _previewGo() => Navigator.pushAndRemoveUntil(
-      context, fadeRoute(const HomePage(), ms: 700), (_) => false);
+  Future<void> _previewGo() async {
+    await OruvState.i.createStarterShields();
+    OruvState.i.startPendingFirstShield();
+    if (!mounted) return;
+    Navigator.pushAndRemoveUntil(context, fadeRoute(const HomePage(), ms: 700), (_) => false);
+  }
 
   /// Signing in is all this page does. The app root notices the new session,
   /// saves onboarding answers, loads the user's data and opens home.

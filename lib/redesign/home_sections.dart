@@ -411,7 +411,9 @@ class ShieldCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final on = sch.enabled;
+    // A shield with nothing to block can't be on, whatever its switch says.
+    final empty = sch.blockedCount == 0;
+    final on = sch.enabled && !empty;
     final sub = on ? Colors.white.withValues(alpha: 0.85) : OC.inkSoft;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -471,19 +473,26 @@ class ShieldCard extends StatelessWidget {
                     Text(sch.name, style: oText(19, c: on ? Colors.white : OC.ink, h: 1.1)),
                     Text(sch.days ?? '', style: oText(11.5, c: sub, w: FontWeight.w700)),
                     const Spacer(),
-                    Row(children: [
-                      AppStack(
-                        apps: sch.apps,
-                        size: 22,
-                        max: 5,
-                        ring: on ? sch.color : const Color(0xFFF1F4F8),
-                      ),
-                      const SizedBox(width: 6),
-                      Icon(Icons.edit_rounded, size: 13, color: sub),
-                      const SizedBox(width: 3),
-                      Text('Edit',
-                          style: oText(11.5, c: on ? Colors.white : OC.inkSoft, w: FontWeight.w900)),
-                    ]),
+                    if (empty)
+                      Row(children: [
+                        const Icon(Icons.add_circle_outline_rounded, size: 15, color: OC.blue),
+                        const SizedBox(width: 4),
+                        Text('Choose apps to turn it on', style: oText(11.5, c: OC.blue, w: FontWeight.w900)),
+                      ])
+                    else
+                      Row(children: [
+                        AppStack(
+                          apps: sch.apps,
+                          size: 22,
+                          max: 5,
+                          ring: on ? sch.color : const Color(0xFFF1F4F8),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(Icons.edit_rounded, size: 13, color: sub),
+                        const SizedBox(width: 3),
+                        Text('Edit',
+                            style: oText(11.5, c: on ? Colors.white : OC.inkSoft, w: FontWeight.w900)),
+                      ]),
                   ]),
                 ),
                 OSwitch(value: on, color: Colors.white.withValues(alpha: 0.35), onTap: onToggle),
@@ -582,7 +591,7 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
 
   Future<void> _pickTime(bool start) async {
     if (!_guard()) return;
-    final v = await _showTimePicker(context, start ? 'Starts' : 'Ends', start ? _start : _end, _color);
+    final v = await showTimeWheel(context, start ? 'Starts' : 'Ends', start ? _start : _end, _color);
     if (v == null || !mounted) return;
     setState(() => start ? _start = v : _end = v);
   }
@@ -609,7 +618,7 @@ class _ShieldEditorSheetState extends State<_ShieldEditorSheet> {
   void _save() {
     if (_start == _end) return _toast('Start and end can’t be the same time');
     if (_days.isEmpty) return _toast('Pick at least one day');
-    if (_sh == null && _apps.isEmpty) return _toast('Choose at least one app to block');
+    if (_apps.isEmpty && (_sh?.domains ?? 0) == 0) return _toast('Choose at least one app to block');
     HapticFeedback.mediumImpact();
     final sh = _sh;
     if (sh == null) {
@@ -1031,7 +1040,7 @@ class _Chip extends StatelessWidget {
 }
 
 /// A wheel time picker in a sheet. Returns minutes from midnight.
-Future<int?> _showTimePicker(BuildContext context, String title, int minute, Color color) {
+Future<int?> showTimeWheel(BuildContext context, String title, int minute, Color color) {
   var v = (minute / 5).round() * 5 % 1440;
   return showModalBottomSheet<int>(
     context: context,
