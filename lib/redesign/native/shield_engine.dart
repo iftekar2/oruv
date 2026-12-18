@@ -61,13 +61,15 @@ class NativeRuntime {
 /// Something an extension recorded while the app was closed.
 class NativeEvent {
   final String id;
-  final String type; // urge | sched_start | sched_end
+  final String type; // urge | sched_start | sched_end | challenge_limit
   final DateTime at;
   final String? shieldId;
   final String? sessionId;
   final String? outcome;
   final String? token;
-  const NativeEvent(this.id, this.type, this.at, this.shieldId, this.sessionId, this.outcome, this.token);
+  final String? challengeId;
+  const NativeEvent(this.id, this.type, this.at, this.shieldId, this.sessionId, this.outcome, this.token,
+      [this.challengeId]);
 
   factory NativeEvent.from(Map m) => NativeEvent(
         '${m['id']}',
@@ -77,6 +79,7 @@ class NativeEvent {
         m['sessionId'] as String?,
         m['outcome'] as String?,
         m['token'] as String?,
+        m['challengeId'] as String?,
       );
 }
 
@@ -208,6 +211,16 @@ class ShieldEngine {
 
   Future<void> ackEvents(Iterable<String> ids) => _call('ackEvents', {'ids': ids.toList()});
   Future<void> resetLocal() => _call('resetLocal');
+
+  /// Tells native which challenges are running, so extensions can nudge,
+  /// label the shield screen and run the detox's daily cap.
+  Future<void> setChallenges(List<Map<String, Object?>> challenges) =>
+      _call('setChallenges', {'challenges': challenges});
+
+  /// Replaces every scheduled challenge reminder. Each item: id, at (ms),
+  /// title, body.
+  Future<void> setChallengeNotifs(List<Map<String, Object?>> items) =>
+      _call('setChallengeNotifs', {'items': items});
 
   /// Opens the native Screen time page (usage data can only be drawn natively).
   Future<void> showScreenTime() => _call('showScreenTime');

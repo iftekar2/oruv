@@ -85,9 +85,13 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
       time(d).replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "\u{202F}", with: "\u{00A0}")
     }
 
-    let title = shield.map { "\($0.name) is on" } ?? "Oru is on guard"
+    let detox = OruvCore.lockedByDetox(app: token)
+    let title = detox ? "Social time’s up" : (shield.map { "\($0.name) is on" } ?? "Oru is on guard")
     var lines = [Self.lines[held % Self.lines.count]]
-    if let u = until(for: shield) {
+    if let line = OruvCore.challengeLine(for: shield) { lines.append(line) }
+    if detox {
+      lines.append("You’ve had your 30 minutes today. \(name) opens again at\u{00A0}midnight.")
+    } else if let u = until(for: shield) {
       lines.append("\(name) opens again at\u{00A0}\(clock(u)).")
     } else {
       lines.append("\(name) is locked for now.")
@@ -96,7 +100,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
       lines.append(held == 1 ? "You’ve held off once today." : "You’ve held off \(held) times today.")
     }
 
-    let offerPass = OruvCore.canOfferPass()
+    let offerPass = !detox && OruvCore.canOfferPass()
     return ShieldConfiguration(
       // iOS always lays a material over this color. With none set it picks a
       // heavy one (navy in dark mode); the light ones wash blue out to pale.

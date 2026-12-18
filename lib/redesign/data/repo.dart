@@ -147,18 +147,23 @@ class OruvRepo {
     if (id == null) return const [];
     return await _db
         .from('challenge_runs')
-        .select('id, challenge_id, started_on, status, challenge_days(day_number, done)')
+        .select('id, challenge_id, started_on, status, created_at, challenge_days(day_number, done)')
         .eq('user_id', id)
         .eq('status', 'active');
   }
 
-  Future<void> startChallenge(String runId, String challengeId) async {
+  static String _date(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// [firstDay] is day 1's local date.
+  Future<void> startChallenge(String runId, String challengeId, DateTime firstDay) async {
     final id = userId;
     if (id == null) return;
     await _db.from('challenge_runs').insert({
       'id': runId,
       'user_id': id,
       'challenge_id': challengeId,
+      'started_on': _date(firstDay),
     });
   }
 
@@ -169,15 +174,14 @@ class OruvRepo {
     }).eq('id', runId);
   }
 
-  Future<void> addChallengeDay(String runId, int dayNumber, bool done) async {
+  Future<void> addChallengeDay(String runId, int dayNumber, bool done, DateTime date) async {
     final id = userId;
     if (id == null) return;
-    final n = DateTime.now();
     await _db.from('challenge_days').upsert({
       'run_id': runId,
       'user_id': id,
       'day_number': dayNumber,
-      'day_date': '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}',
+      'day_date': _date(date),
       'done': done,
     });
   }

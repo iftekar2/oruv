@@ -134,6 +134,43 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// Switching off a shield a challenge runs on misses that challenge's day.
+  Future<bool> _okToStopChallenges(Shield sh) async {
+    final using = s.challengesUsing(sh);
+    if (using.isEmpty) return true;
+    final c = using.first;
+    final ok = await showOSheet<bool>(context, builder: (ctx) {
+      return Column(children: [
+        const SizedBox(
+          width: 130,
+          height: 140,
+          child: Mascot(pose: MascotPose.idle, face: MascotFace.sleepy),
+        ),
+        const SizedBox(height: 10),
+        Text('Turn off ${sh.name}?', textAlign: TextAlign.center, style: oText(22)),
+        const SizedBox(height: 6),
+        Text('${c.title} runs on it. While it’s off, your challenge days can’t count.',
+            textAlign: TextAlign.center, style: oText(14, c: OC.inkSoft, w: FontWeight.w600)),
+        const SizedBox(height: 20),
+        PillButton(
+          label: 'Keep it on',
+          color: c.color,
+          width: double.infinity,
+          onTap: () => Navigator.pop(ctx, false),
+        ),
+        const SizedBox(height: 6),
+        Pressable(
+          onTap: () => Navigator.pop(ctx, true),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text('Turn it off', style: oText(14, c: const Color(0xFFEF4444))),
+          ),
+        ),
+      ]);
+    });
+    return ok == true;
+  }
+
   Future<void> _editShield(Shield sh) async {
     final r = await showShieldEditor(context, shield: sh);
     if (r == null || !mounted) return;
@@ -334,6 +371,7 @@ class _HomePageState extends State<HomePage> {
                       _toast('Strict mode: ${sch.name} stays on until ${sch.time?.split('–').last.trim() ?? 'it ends'}');
                       return;
                     }
+                    if (sch.enabled && !await _okToStopChallenges(sch)) return;
                     s.toggleShield(sch);
                     _toast(
                       sch.enabled

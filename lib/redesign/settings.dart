@@ -175,6 +175,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: () => s.setSetting(() => s.notifyOnEnd = !s.notifyOnEnd),
                 ),
                 _SwitchRow(
+                  icon: Icons.flag_outlined,
+                  title: 'Challenge reminders',
+                  sub: 'Short nudges while a 10-day challenge runs',
+                  value: s.challengeReminders,
+                  onTap: () => s.setSetting(() => s.challengeReminders = !s.challengeReminders),
+                ),
+                _SwitchRow(
                   icon: Icons.bar_chart_rounded,
                   title: 'Daily summary',
                   sub: 'Every evening at 9 PM',

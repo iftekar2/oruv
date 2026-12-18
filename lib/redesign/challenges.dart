@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'challenge_tracking.dart';
 import 'home_sections.dart';
 import 'mascot.dart';
 import 'state.dart';
@@ -148,6 +149,9 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
   Challenge get c => widget.c;
 
   Future<void> _start() async {
+    // The detox caps the user's own social apps; ask which ones.
+    if (c.id == 'detox' && !await s.pickDetoxApps()) return;
+    if (!mounted) return;
     final id = c.shieldId;
     if (id != null) {
       // The challenge runs on a shield; it has to block something first.
@@ -160,12 +164,14 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
     HapticFeedback.heavyImpact();
     s.startChallenge(c);
     setState(() => _confetti++);
+    await s.askForNotifications();
   }
 
-  void _completeDay() {
+  /// Preview only: settle today by hand.
+  void _settle(bool done) {
     HapticFeedback.mediumImpact();
-    _justDone = c.days.length;
-    s.completeChallengeDay(c);
+    _justDone = done ? c.days.length : -1;
+    s.settleChallengeDay(c, done);
     if (c.finished) setState(() => _confetti++);
   }
 
@@ -228,10 +234,14 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
                   const SizedBox(height: 10),
                   Text(
                     c.finished
-                        ? 'All 10 days done. Oru is very proud of you.'
-                        : c.started
-                            ? 'Day ${c.dayNumber} is today. ${c.done} of 10 done so far.'
-                            : 'Day 1 starts the moment you join. Check off 10 days to finish.',
+                        ? (c.done == 10
+                            ? 'All 10 days done. Oru is very proud of you.'
+                            : 'Challenge over. You kept ${c.done} of 10 days.')
+                        : c.started && c.days.isNotEmpty
+                            ? '${c.done} of ${c.days.length} days kept so far. Oru checks each day off on its own.'
+                            : c.started
+                                ? 'Oru checks each day off on its own when it ends.'
+                                : 'Day 1 starts today. Oru keeps track and checks off each day for you.',
                     style: oText(12.5, c: OC.inkSoft, w: FontWeight.w700, h: 1.35),
                   ),
                   const SizedBox(height: 26),
@@ -398,29 +408,65 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
         onTap: () => Navigator.pop(context),
       );
     }
+    final t = s.challengeToday(c);
+    final slipped = t.state == DayState.slipped;
+    final tint = slipped ? OC.muted : c.color;
     return Column(key: const ValueKey('going'), mainAxisSize: MainAxisSize.min, children: [
       Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: Color.alphaBlend(c.color.withValues(alpha: 0.1), Colors.white),
+          color: slipped ? OC.field : Color.alphaBlend(c.color.withValues(alpha: 0.1), Colors.white),
           borderRadius: BorderRadius.circular(18),
         ),
-        child: Row(children: [
-          Icon(Icons.hourglass_top_rounded, size: 18, color: c.color),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text('Day ${c.dayNumber} in progress. Oru checks it off automatically.',
-                style: oText(12.5, c: OC.ink, w: FontWeight.w800)),
-          ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(
+              slipped
+                  ? Icons.nightlight_round
+                  : t.state == DayState.notYet
+                      ? Icons.schedule_rounded
+                      : Icons.hourglass_top_rounded,
+              size: 18,
+              color: tint,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(t.text, style: oText(12.5, c: OC.ink, w: FontWeight.w800, h: 1.3)),
+            ),
+          ]),
+          if (t.minutes != null) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: (t.minutes! / deepGoal).clamp(0, 1).toDouble(),
+                minHeight: 6,
+                color: c.color,
+                backgroundColor: c.color.withValues(alpha: 0.15),
+              ),
+            ),
+          ],
         ]),
       ),
-      const SizedBox(height: 8),
-      // In the real app days complete on their own; the preview needs a button.
-      Pressable(
-        onTap: _completeDay,
+      // On the phone days settle on their own; the preview needs buttons.
+      if (!s.live) ...[
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: _previewButton('Preview: keep today', () => _settle(true))),
+          const SizedBox(width: 8),
+          Expanded(child: _previewButton('Preview: slip up', () {
+            HapticFeedback.mediumImpact();
+            s.slipChallenge(c);
+          })),
+        ]),
+      ],
+    ]);
+  }
+
+  Widget _previewButton(String label, VoidCallback onTap) => Pressable(
+        onTap: onTap,
         child: Container(
-          width: double.infinity,
           height: 44,
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -428,11 +474,9 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
             borderRadius: BorderRadius.circular(22),
             border: Border.all(color: c.color.withValues(alpha: 0.4), width: 1.5),
           ),
-          child: Text('Preview: complete today', style: oText(13.5, c: c.color, w: FontWeight.w900)),
+          child: Text(label, style: oText(13, c: c.color, w: FontWeight.w900)),
         ),
-      ),
-    ]);
-  }
+      );
 
   Widget _header(MediaQueryData mq) {
     return SizedBox(
@@ -509,6 +553,7 @@ class _DayGrid extends StatelessWidget {
 
   Widget _cell(int i, double size) {
     final done = i < c.days.length && c.days[i];
+    final missed = i < c.days.length && !c.days[i];
     final today = c.started && !c.finished && i == c.days.length;
     final child = AnimatedContainer(
       duration: const Duration(milliseconds: 350),
@@ -531,11 +576,19 @@ class _DayGrid extends StatelessWidget {
               child: const Icon(Icons.check_rounded, color: Colors.white, size: 26),
             ),
           )
+        else if (missed)
+          const Icon(Icons.close_rounded, color: OC.muted, size: 24)
         else
           Text('${i + 1}',
               style: oText(18, c: today ? c.color : OC.muted, w: FontWeight.w900)),
         Text(
-          done ? 'Day ${i + 1}' : today ? 'Today' : 'Day',
+          done
+              ? 'Day ${i + 1}'
+              : missed
+                  ? 'Missed'
+                  : today
+                      ? 'Today'
+                      : 'Day',
           style: oText(9.5,
               c: done ? Colors.white.withValues(alpha: 0.85) : (today ? c.color : OC.muted),
               w: FontWeight.w800),

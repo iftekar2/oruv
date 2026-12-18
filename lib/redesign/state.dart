@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'challenge_tracking.dart';
 import 'data/repo.dart';
 import 'mascot.dart';
 import 'native/shield_engine.dart';
@@ -620,7 +622,13 @@ class Challenge {
   /// Day results so far: true = done, false = missed.
   final List<bool> days = [];
   bool started = false;
-  bool todayDone = false;
+
+  /// Day 1's date (local midnight), and the moment the user joined.
+  DateTime? startedOn;
+  DateTime? startedAt;
+
+  /// What happened while it ran; see challenge_tracking.dart.
+  final List<ChallengeMark> marks = [];
 
   /// The challenge_runs row while started.
   String? runId;
@@ -677,11 +685,20 @@ class OruvState extends ChangeNotifier {
   bool dailySummary = false;
   bool haptics = true;
 
+  /// Kept on the phone only.
+  bool challengeReminders = true;
+
   void setSetting(VoidCallback change) {
     final allowBefore = allowOneMinute;
+    final remindBefore = challengeReminders;
     change();
     notifyListeners();
     if (!live) return;
+    if (remindBefore != challengeReminders) {
+      _prefs.then((p) => p.setBool(_remindersKey, challengeReminders));
+      _syncChallengesNative();
+      return;
+    }
     _repo.bg('settings', () => _repo.updateProfile(_settingsRow()));
     if (allowBefore != allowOneMinute) _pushShields();
   }
@@ -877,6 +894,7 @@ class OruvState extends ChangeNotifier {
   Future<void> deleteShield(Shield sh) async {
     if (sh.id == quick.id || session?.shield.id == sh.id) return;
     shields.remove(sh);
+    _noteChallengeShields();
     notifyListeners();
     if (!live) return;
     await _engine.deleteShield(sh.id);
@@ -947,6 +965,7 @@ class OruvState extends ChangeNotifier {
     if (mins > 0) blockLogs.add(BlockLog(s.shield, mins, '${_hm(s.start)} – ${_hm(end)}'));
     session = null;
     breakUntil = null;
+    if (mins > 0) _markChallenges({'deep'}, ChallengeMark('focus', s.start, end));
     if (announce) results.value = SessionResult(s, completed, mins);
     notifyListeners();
     if (!live) return;
@@ -1003,6 +1022,7 @@ class OruvState extends ChangeNotifier {
 
   void fastForward(Duration d) {
     clockOffset += d;
+    judgeChallenges();
     _onTick();
   }
 
@@ -1018,6 +1038,7 @@ class OruvState extends ChangeNotifier {
   void setShieldApps(Shield sh, List<BlockApp> apps) {
     sh.apps = apps;
     _trackWindows();
+    _noteChallengeShields();
     notifyListeners();
     _saveShield(sh);
   }
@@ -1025,6 +1046,7 @@ class OruvState extends ChangeNotifier {
   void toggleShield(Shield sh) {
     sh.enabled = !sh.enabled;
     _trackWindows();
+    _noteChallengeShields();
     notifyListeners();
     _saveShield(sh);
   }
@@ -1049,8 +1071,12 @@ class OruvState extends ChangeNotifier {
       ..strict = strict;
     if (apps != null) sh.apps = apps;
     _trackWindows();
+    _noteChallengeShields();
     notifyListeners();
-    if (!live) return;
+    if (!live) {
+      _syncChallengesNative();
+      return;
+    }
     _repo.bg('update shield', () async {
       // The editor picked into the draft selection.
       if (apps != null) {
@@ -1060,6 +1086,7 @@ class OruvState extends ChangeNotifier {
       }
       await _pushShields();
       await _repo.upsertShield(sh.toRow());
+      await _syncChallengesNative();
     });
   }
 
@@ -1099,7 +1126,8 @@ class OruvState extends ChangeNotifier {
 
   /// Home calls this every few seconds.
   void checkWindows() {
-    if (_trackWindows()) notifyListeners();
+    final judged = judgeChallenges();
+    if (_trackWindows() || judged) notifyListeners();
   }
 
   /// Apps picked during onboarding, before there's an account.
@@ -1233,20 +1261,53 @@ class OruvState extends ChangeNotifier {
 
   // ---- Challenges
 
+  static const _remindersKey = 'oruv.challengeReminders';
+  static String _marksKey(String id) => 'oruv.challenge.marks.$id';
+  Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
+
+  /// The shield a challenge watches, without making one.
+  Shield? challengeShield(Challenge c) {
+    final id = c.shieldId;
+    if (id == null) return null;
+    final direct = _shieldOrNull(id);
+    if (direct != null) return direct;
+    final name = ShieldTemplate.byKey(id)?.name;
+    return shields.where((s) => s.name == name).firstOrNull;
+  }
+
+  List<Challenge> get runningChallenges => [for (final c in challenges) if (c.started && !c.finished) c];
+
+  /// How the running day is going, for the detail page.
+  ChallengeToday challengeToday(Challenge c) => c.today(challengeShield(c), now(), running: session);
+
   void startChallenge(Challenge c) {
     c.started = true;
     c.days.clear();
-    c.todayDone = false;
+    c.marks.clear();
     final id = c.shieldId;
     if (id != null) {
       final sh = shieldById(id)..enabled = true;
       _saveShield(sh);
     }
+    final n = now();
+    c.startedAt = n;
+    // Today counts unless its stretch is already over (Mornings after 9).
+    var first = dateOnly(n);
+    c.startedOn = first;
+    if (!c.judgeAt(challengeShield(c), first).isAfter(n)) first = addDays(first, 1);
+    c.startedOn = first;
+    if (c.watchesShield || c.id == 'deep') c.marks.add(ChallengeMark('on', n));
     notifyListeners();
+    _saveMarks(c);
     if (live) {
       final run = newUuid();
       c.runId = run;
-      _repo.bg('start challenge', () => _repo.startChallenge(run, c.id));
+      _repo.bg('start challenge', () async {
+        await _repo.startChallenge(run, c.id, first);
+        await _syncChallengesNative();
+      });
+    } else {
+      _syncChallengesNative();
     }
   }
 
@@ -1254,25 +1315,142 @@ class OruvState extends ChangeNotifier {
     final run = c.runId;
     c.started = false;
     c.days.clear();
-    c.todayDone = false;
+    c.marks.clear();
     c.runId = null;
+    c.startedOn = null;
     notifyListeners();
+    _saveMarks(c);
+    _syncChallengesNative();
     if (live && run != null) _repo.bg('quit challenge', () => _repo.endChallenge(run, 'quit'));
   }
 
-  /// Counts today as done and moves on to the next day.
-  void completeChallengeDay(Challenge c) {
+  /// Preview only: settles the running day by hand.
+  void settleChallengeDay(Challenge c, bool done) {
     if (!c.started || c.finished) return;
-    c.days.add(true);
-    c.todayDone = false;
+    _recordDay(c, done);
     notifyListeners();
+    _syncChallengesNative();
+  }
+
+  /// Preview only: a slip during today's window, as if an app was opened.
+  void slipChallenge(Challenge c) {
+    c.marks.add(ChallengeMark(c.id == 'detox' ? 'limit' : 'pass', now()));
+    notifyListeners();
+  }
+
+  void _recordDay(Challenge c, bool done) {
+    final k = c.days.length + 1;
+    final date = c.dayDate(k);
+    c.days.add(done);
     final run = c.runId;
     if (!live || run == null) return;
-    final n = c.days.length;
     _repo.bg('challenge day', () async {
-      await _repo.addChallengeDay(run, n, true);
-      if (n >= 10) await _repo.endChallenge(run, 'finished');
+      await _repo.addChallengeDay(run, k, done, date);
+      if (k >= 10) await _repo.endChallenge(run, 'finished');
     });
+  }
+
+  /// Settles every challenge day whose stretch is over. Returns whether
+  /// anything changed.
+  bool judgeChallenges() {
+    var changed = false;
+    final n = now();
+    for (final c in runningChallenges) {
+      final sh = challengeShield(c);
+      while (!c.finished) {
+        final r = c.judge(c.days.length + 1, sh, n);
+        if (r == null) break;
+        _recordDay(c, r);
+        changed = true;
+      }
+    }
+    if (changed) _syncChallengesNative();
+    return changed;
+  }
+
+  void _markChallenges(Set<String> ids, ChallengeMark m) {
+    for (final c in runningChallenges) {
+      if (!ids.contains(c.id)) continue;
+      c.marks.add(m);
+      _saveMarks(c);
+    }
+  }
+
+  /// Notes when a challenge's shield stops (or starts again) being able to
+  /// block: switched off, no apps, deleted.
+  void _noteChallengeShields() {
+    final n = now();
+    var changed = false;
+    for (final c in runningChallenges) {
+      if (c.shieldId == null) continue;
+      final sh = challengeShield(c);
+      final ok = sh != null && shields.contains(sh) && sh.enabled && sh.blockedCount > 0 && sh.scheduled;
+      final last = c.marks.lastWhere((m) => m.kind == 'on' || m.kind == 'off', orElse: () => ChallengeMark('on', _epoch));
+      if ((last.kind == 'on') == ok) continue;
+      c.marks.add(ChallengeMark(ok ? 'on' : 'off', n));
+      _saveMarks(c);
+      changed = true;
+    }
+    if (changed) _syncChallengesNative();
+  }
+
+  static final _epoch = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// The running challenges that switching [sh] off would break.
+  List<Challenge> challengesUsing(Shield sh) =>
+      [for (final c in runningChallenges) if (c.shieldId != null && identical(challengeShield(c), sh)) c];
+
+  void _saveMarks(Challenge c) {
+    if (!live) return;
+    final v = ChallengeMark.encode(c.marks);
+    _prefs.then((p) => p.setString(_marksKey(c.id), v));
+  }
+
+  /// Tells native which challenges run (for nudges, the shield screen and
+  /// the detox cap) and schedules the next few days' reminders.
+  Future<void> _syncChallengesNative() async {
+    if (!live) return;
+    final n = now();
+    final running = runningChallenges;
+    final notes = <Map<String, Object?>>[];
+    if (challengeReminders) {
+      for (final c in running) {
+        for (final r in c.reminders(challengeShield(c), n)) {
+          notes.add({'id': r.$1, 'at': r.$2.millisecondsSinceEpoch.toDouble(), 'title': r.$3, 'body': r.$4});
+        }
+      }
+    }
+    try {
+      await _engine.setChallenges([
+        for (final c in running)
+          {
+            'id': c.id,
+            'title': c.title,
+            'shieldId': challengeShield(c)?.id,
+            'startedOn': (c.startedOn ?? dateOnly(n)).millisecondsSinceEpoch.toDouble(),
+            'nudge': challengeReminders ? c.nudge : null,
+          },
+      ]);
+      await _engine.setChallengeNotifs(notes);
+    } catch (e) {
+      debugPrint('challenge sync failed: $e');
+    }
+  }
+
+  /// Native selection for the Doomscroll Detox's social apps.
+  static const detoxSelectionId = 'challenge_detox';
+
+  /// Asks for the detox's social apps on the phone. False if none picked.
+  Future<bool> pickDetoxApps() async {
+    if (!live) return true;
+    final sel = await _engine.pickApps(detoxSelectionId, title: 'Your social apps', keepExisting: true);
+    return sel != null && sel.total > 0;
+  }
+
+  /// Asks for notification permission the first time a challenge starts.
+  Future<void> askForNotifications() async {
+    if (!live) return;
+    if (await _engine.notificationStatus() == 'unknown') await _engine.requestNotifications();
   }
 
   static Shield _quickShield() => Shield(
@@ -1297,13 +1475,13 @@ class OruvState extends ChangeNotifier {
           pose: MascotPose.coffee,
           face: MascotFace.happy,
           shieldId: 'morning',
-          rule: 'Your Morning breather runs from wake-up until 9 AM and you don’t end it early.',
+          rule: 'Your Morning breather stays on until 9 AM and you don’t open a blocked app.',
           why: 'Checking your phone first thing hands your attention to other people’s '
               'priorities. A calm first hour makes the rest of the day easier to steer.',
           steps: const [
             (Icons.wb_sunny_rounded, 'We switch on your Morning breather (7 – 9 AM).'),
             (Icons.lock_rounded, 'Your social apps stay locked until 9 AM.'),
-            (Icons.check_circle_rounded, 'Make it to 9 without ending it and the day counts.'),
+            (Icons.check_circle_rounded, 'Make it to 9 without peeking and the day counts.'),
           ],
         ),
         Challenge(
@@ -1317,7 +1495,7 @@ class OruvState extends ChangeNotifier {
           why: 'Endless feeds are built so there’s never a natural place to stop. '
               'A daily cap gives you that stopping point back.',
           steps: const [
-            (Icons.timer_rounded, 'You get 30 minutes of social apps a day.'),
+            (Icons.timer_rounded, 'Pick your social apps. You get 30 minutes a day.'),
             (Icons.notifications_active_rounded, 'Oru warns you at 25 minutes.'),
             (Icons.lock_rounded, 'At 30, social apps lock until midnight.'),
           ],
@@ -1347,13 +1525,13 @@ class OruvState extends ChangeNotifier {
           pose: MascotPose.idle,
           face: MascotFace.sleepy,
           shieldId: 'wind',
-          rule: 'Your Wind down shield is on by 11 PM and stays on until morning.',
+          rule: 'Your Wind down shield is on by 11 PM, and you don’t open a blocked app until morning.',
           why: 'Late-night scrolling pushes bedtime back and makes mornings harder. '
               'Protecting the last hour of the day protects the next one too.',
           steps: const [
             (Icons.bedtime_rounded, 'We switch on your Wind down shield.'),
-            (Icons.lock_rounded, 'Video and social apps lock at 10 PM.'),
-            (Icons.check_circle_rounded, 'Keep it on until 7 AM and the day counts.'),
+            (Icons.notifications_active_rounded, 'Oru reminds you at 10:45 PM.'),
+            (Icons.check_circle_rounded, 'No peeking until 7 AM and the day counts.'),
           ],
         ),
       ];
@@ -1405,6 +1583,7 @@ class OruvState extends ChangeNotifier {
     notifyOnEnd = true;
     dailySummary = false;
     haptics = true;
+    challengeReminders = true;
     blockLogs.clear();
     quick = _quickShield();
     shields = _defaultShields();
@@ -1497,9 +1676,12 @@ class OruvState extends ChangeNotifier {
             if (r['status'] != 'running' && ((r['protected_minutes'] as num?) ?? 0) > 0) _logFromRow(r),
         ]);
 
+      final prefs = await _prefs;
+      challengeReminders = prefs.getBool(_remindersKey) ?? true;
       for (final c in challenges) {
         c.started = false;
         c.days.clear();
+        c.marks.clear();
         c.runId = null;
       }
       for (final run in await _repo.activeChallenges()) {
@@ -1507,12 +1689,18 @@ class OruvState extends ChangeNotifier {
         if (c == null) continue;
         c.started = true;
         c.runId = run['id'] as String;
+        final on = DateTime.tryParse('${run['started_on']}');
+        c.startedOn = on == null ? dateOnly(DateTime.now()) : DateTime(on.year, on.month, on.day);
+        c.startedAt = DateTime.tryParse('${run['created_at']}')?.toLocal();
         final days = [...(run['challenge_days'] as List? ?? const [])]
           ..sort((a, b) => ((a as Map)['day_number'] as num).compareTo((b as Map)['day_number'] as num));
         c.days.addAll([for (final d in days) (d as Map)['done'] == true]);
+        c.marks.addAll(ChallengeMark.decode(prefs.getString(_marksKey(c.id))));
       }
 
       await _syncEvents();
+      judgeChallenges();
+      await _syncChallengesNative();
       await refreshStreak();
     } catch (e) {
       debugPrint('loadLive failed: $e');
@@ -1530,6 +1718,8 @@ class OruvState extends ChangeNotifier {
       screenTimeAllowed = await _engine.authorized();
       await _restoreSession();
       await _syncEvents();
+      judgeChallenges();
+      await _syncChallengesNative();
       await refreshStreak();
     } catch (e) {
       debugPrint('refreshLive failed: $e');
@@ -1617,6 +1807,9 @@ class OruvState extends ChangeNotifier {
     for (final e in events) {
       switch (e.type) {
         case 'urge':
+          if (e.outcome == 'opened_one_minute') {
+            _markChallenges({'mornings', 'lights'}, ChallengeMark('pass', e.at));
+          }
           urges.add({
             'device_event_id': e.id,
             'occurred_at': e.at.toUtc().toIso8601String(),
@@ -1653,6 +1846,9 @@ class OruvState extends ChangeNotifier {
           if (!start.at.isBefore(DateTime(n.year, n.month, n.day))) {
             blockLogs.add(BlockLog(sh, mins, '${_hm(start.at)} – ${_hm(e.at)}'));
           }
+        case 'challenge_limit':
+          _markChallenges({e.challengeId ?? 'detox'}, ChallengeMark('limit', e.at));
+          done.add(e.id);
         default:
           done.add(e.id);
       }
@@ -1739,7 +1935,8 @@ class OruvState extends ChangeNotifier {
     screenWeek = const [148, 131, 120, 102, 96, 84, 72];
     final c = challenges.first;
     startChallenge(c);
-    c.days.addAll([true, true, true]);
+    c.startedOn = addDays(dateOnly(now()), -3);
+    c.days.addAll([true, true, false]);
     notifyListeners();
   }
 

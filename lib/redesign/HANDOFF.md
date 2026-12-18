@@ -143,4 +143,21 @@ After a competitor review (Opal, Brick; Waterllama for design):
   save; a new shield in the editor starts in the first free preset.
 - Still open from the review: daily
   time limits per app, Live Activity countdown, limited strict-mode exits (weekly pass), history view,
-  challenge days completing automatically, notifications.
+  shield notifications (before start / on end / daily summary).
+
+## Challenge tracking (2026-12-18)
+Challenges now keep score on their own (`challenge_tracking.dart`, tests in `test/challenge_tracking_test.dart`).
+- Days are calendar days from `started_on` (day 1 = today unless today's stretch is already over).
+  Each day is judged when its stretch ends; missed days stay in the 10 (grid shows "Missed").
+- Rules: Mornings / Lights Out watch their shield's window. "Open for 1 minute" in it, or the shield off /
+  without apps at any point, misses the day. Lights Out's window must cover 11 PM. Deep Work = 50 shielded
+  minutes before noon (hand-started shields, or the Workday window while it stayed on). Detox = native
+  DeviceActivity cap on the user's social apps (picked at start into selection `challenge_detox`):
+  notification at 25 min, lock + `challenge_limit` event at 30, unlocks at midnight.
+- `ChallengeMark`s (pass / on / off / focus / limit) are the record, kept in SharedPreferences per challenge.
+  Results go to `challenge_days`.
+- Native: `challenges.json` in the app group (`setChallenges`). ShieldAction posts a once-per-window nudge on
+  "Open for 1 minute" and cancels that day's "day done" note; the shield screen adds "Day N of <challenge>."
+  `setChallengeNotifs` replaces pending `oruv.ch.*` reminders (next 4 days); Dart reschedules on load/resume.
+- Turning off a challenge's shield from home asks first. Settings has "Challenge reminders" (phone-only pref).
+- iOS can't see general phone use, only the apps a shield or the detox covers.

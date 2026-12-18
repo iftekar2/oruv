@@ -177,6 +177,34 @@ final class OruvShieldEngine: NSObject {
       OruvCore.dropEvents(ids: Set(args["ids"] as? [String] ?? []))
       result(true)
 
+    case "setChallenges":
+      let list = (args["challenges"] as? [[String: Any]] ?? []).compactMap { m -> OruvCore.ChallengeSpec? in
+        guard let id = m["id"] as? String, let title = m["title"] as? String,
+              let started = m["startedOn"] as? Double else { return nil }
+        return OruvCore.ChallengeSpec(
+          id: id, title: title, shieldId: m["shieldId"] as? String,
+          startedOn: Date(timeIntervalSince1970: started / 1000), nudge: m["nudge"] as? String)
+      }
+      OruvCore.saveChallenges(list)
+      OruvCore.syncChallengeMonitors()
+      result(true)
+
+    case "setChallengeNotifs":
+      // Replaces every scheduled challenge reminder with this list.
+      let items = args["items"] as? [[String: Any]] ?? []
+      let center = UNUserNotificationCenter.current()
+      center.getPendingNotificationRequests { pending in
+        let old = pending.map(\.identifier).filter { $0.hasPrefix("oruv.ch.") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+        for m in items {
+          guard let id = m["id"] as? String, let at = m["at"] as? Double,
+                let title = m["title"] as? String, let body = m["body"] as? String,
+                at > Date().timeIntervalSince1970 * 1000 else { continue }
+          OruvCore.notify(id: id, title: title, body: body, at: Date(timeIntervalSince1970: at / 1000))
+        }
+        DispatchQueue.main.async { result(true) }
+      }
+
     case "showScreenTime":
       presentScreenTime()
       result(true)
@@ -186,6 +214,13 @@ final class OruvShieldEngine: NSObject {
       OruvCore.saveShields([])
       OruvCore.saveRuntime(OruvCore.Runtime())
       OruvCore.remove("events.json")
+      OruvCore.saveChallenges([])
+      OruvCore.remove(OruvCore.selectionFile(OruvCore.detoxSelection))
+      OruvCore.syncChallengeMonitors()
+      UNUserNotificationCenter.current().getPendingNotificationRequests { pending in
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+          withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix("oruv.ch") })
+      }
       OruvCore.syncScheduleMonitors()
       OruvCore.cancelWake(OruvCore.sessionActivity)
       OruvCore.cancelWake(OruvCore.resumeActivity)
@@ -287,6 +322,7 @@ final class OruvShieldEngine: NSObject {
       "id": e.id, "type": e.type, "at": ms(e.at),
       "shieldId": e.shieldId ?? NSNull(), "sessionId": e.sessionId ?? NSNull(),
       "outcome": e.outcome ?? NSNull(), "token": e.token ?? NSNull(),
+      "challengeId": e.challengeId ?? NSNull(),
     ]
   }
 }

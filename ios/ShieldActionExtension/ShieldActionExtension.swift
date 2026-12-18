@@ -40,7 +40,8 @@ class ShieldActionExtension: ShieldActionDelegate {
     let now = Date()
     let sessionId = OruvCore.loadRuntime().session.flatMap { now < $0.end ? $0.id : nil }
 
-    if action == .secondaryButtonPressed && OruvCore.canOfferPass(at: now) {
+    let detox = OruvCore.lockedByDetox(app: token.flatMap(OruvCore.decodeAppToken), at: now)
+    if action == .secondaryButtonPressed && !detox && OruvCore.canOfferPass(at: now) {
       var rt = OruvCore.loadRuntime()
       let until = now.addingTimeInterval(60)
       rt.passUntil = until
@@ -50,6 +51,8 @@ class ShieldActionExtension: ShieldActionDelegate {
         sessionId: sessionId, outcome: "opened_one_minute", token: token))
       OruvCore.reconcile(at: now)
       OruvCore.scheduleWake(OruvCore.resumeActivity, until: until)
+      // Opening an app breaks any challenge window that's running.
+      OruvCore.challengeSlip(at: now)
       completion(.defer)
       return
     }
