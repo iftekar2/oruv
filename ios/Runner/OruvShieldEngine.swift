@@ -37,7 +37,14 @@ final class OruvShieldEngine: NSObject {
   }
 
   func didBecomeActive() {
+    if AuthorizationCenter.shared.authorizationStatus == .approved {
+      // Until this build the old ScreenTimeManager started on every
+      // foreground and blocked with the old app's schedules: undo that.
+      OruvCore.retireLegacy()
+      OruvCore.syncScheduleMonitors()
+    }
     OruvCore.reconcile()
+    OruvCore.noteWindows()
     channel?.invokeMethod("onResume", arguments: nil)
   }
 
@@ -82,6 +89,7 @@ final class OruvShieldEngine: NSObject {
       }
       OruvCore.syncScheduleMonitors()
       OruvCore.reconcile()
+      OruvCore.noteWindows()
       var out: [String: Any] = [:]
       for s in specs { out[s.id] = Self.summary(OruvCore.loadSelection(s.id)) }
       result(out)

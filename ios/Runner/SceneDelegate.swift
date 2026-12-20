@@ -50,21 +50,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
   func sceneDidDisconnect(_ scene: UIScene) {}
   func sceneDidBecomeActive(_ scene: UIScene) {
+    // With scenes, iOS doesn't call the app delegate's didBecomeActive, so
+    // the shield check runs from here. The legacy ScreenTimeManager must not
+    // start: it re-registers the old app's schedules and blocks with them.
     #if canImport(FamilyControls)
     if #available(iOS 16.0, *) {
-      ScreenTimeManager.shared.checkMindfulBreakExpiry()
-      ScreenTimeManager.shared.evaluateCurrentShieldState()
+      OruvShieldEngine.shared.didBecomeActive()
     }
     #endif
   }
   func sceneWillResignActive(_ scene: UIScene) {}
   func sceneWillEnterForeground(_ scene: UIScene) {
-    #if canImport(FamilyControls)
-    if #available(iOS 16.0, *) {
-      ScreenTimeManager.shared.checkMindfulBreakExpiry()
-      ScreenTimeManager.shared.evaluateCurrentShieldState()
-    }
-    #endif
   }
   func sceneDidEnterBackground(_ scene: UIScene) {}
 }

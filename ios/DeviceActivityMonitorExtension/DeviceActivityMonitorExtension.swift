@@ -13,33 +13,38 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     super.intervalDidStart(for: activity)
     let name = activity.rawValue
     logger.info("[Oruv] start \(name, privacy: .public)")
+    // First thing, before any file read: proves iOS woke us (UserDefaults only).
+    OruvCore.log("ext woke start \(name)")
 
     // A new day for the detox: social apps open again.
     if name.hasPrefix(OruvCore.challengePrefix) { OruvCore.unlockDetox() }
 
-    if name.hasPrefix(OruvCore.schedulePrefix) {
-      let id = String(name.dropFirst(OruvCore.schedulePrefix.count))
-      if let sh = OruvCore.loadShields().first(where: { $0.id == id }), sh.scheduleCovers(Date()) {
-        OruvCore.appendEvent(.init(id: OruvCore.newId(), type: "sched_start", at: Date(), shieldId: id))
-      }
-    }
-    OruvCore.reconcile()
+    // A tick's interval starts when it's registered: nothing to do.
+    if name.hasPrefix(OruvCore.tickPrefix) { return }
+
+    let active = OruvCore.reconcile()
+    OruvCore.log("ext files read, start \(name) -> \(active.keys.sorted())")
+    OruvCore.noteWindows()
   }
 
   override func intervalDidEnd(for activity: DeviceActivityName) {
     super.intervalDidEnd(for: activity)
     let name = activity.rawValue
     logger.info("[Oruv] end \(name, privacy: .public)")
+    // First thing, before any file read: proves iOS woke us (UserDefaults only).
+    OruvCore.log("ext woke end \(name)")
 
     // The clock can read a hair before the boundary, so judge a moment later.
-    let later = Date().addingTimeInterval(2)
+    var later = Date().addingTimeInterval(2)
 
-    if name.hasPrefix(OruvCore.schedulePrefix) {
-      let id = String(name.dropFirst(OruvCore.schedulePrefix.count))
-      let started = OruvCore.loadEvents().last(where: { $0.shieldId == id && ($0.type == "sched_start" || $0.type == "sched_end") })
-      if started?.type == "sched_start" {
-        OruvCore.appendEvent(.init(id: OruvCore.newId(), type: "sched_end", at: Date(), shieldId: id))
+    if let target = OruvCore.tickTarget(name) {
+      // A tick stopped or replaced early (the app re-plans on every open)
+      // also ends: only a tick reaching its time is a window boundary.
+      guard Date() >= target.addingTimeInterval(-60) else {
+        OruvCore.log("ext early end ignored \(name)")
+        return
       }
+      later = max(later, target.addingTimeInterval(1))
     }
 
     if name.hasPrefix(OruvCore.challengePrefix) { OruvCore.unlockDetox() }
@@ -51,7 +56,13 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
       OruvCore.saveRuntime(rt)
     }
 
-    OruvCore.reconcile(at: later)
+    let active = OruvCore.reconcile(at: later)
+    OruvCore.log("ext files read, end \(name) -> \(active.keys.sorted())")
+    OruvCore.noteWindows(at: later)
+    if name.hasPrefix(OruvCore.tickPrefix) {
+      OruvCore.planTicks(at: later)
+      OruvCore.log("tick \(name) -> \(active.keys.sorted())")
+    }
   }
 
   /// Doomscroll Detox: a heads-up at 25 minutes of social apps, and at 30

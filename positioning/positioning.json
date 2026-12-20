@@ -1,0 +1,60 @@
+{
+  "person": "Iftekar Hossain",
+  "business_name": "@iftekar.the.hossain",
+  "date": "December 19, 2026",
+  "business": {
+    "offer": "Nothing for sale yet: short-form content on software engineering, AI engineering, and building real apps (Oruv, PaceCam)",
+    "price_point": "Free. Paid back in app downloads, feedback, connections, and a 2027 AI engineering role",
+    "buyer": "App users and future hiring managers, both reached through an audience of developers",
+    "viewer_is_buyer": false,
+    "note": "Viewer isn't the payer, but a developer audience drives app users and acts as a public portfolio, so content centers on the aspiring developer."
+  },
+  "bullseye": {
+    "outer": "Anyone interested in tech",
+    "middle": "Aspiring developers in the AI era",
+    "center_label": "The Anxious CS Student"
+  },
+  "avatar": {
+    "name": "Second-Guessing Sam",
+    "portrait": "A 21-year-old CS student or recent bootcamp grad with eleven GitHub repos and zero users. They finish tutorials, start side projects that die at 40%, and lose evenings to reels that say AI will replace junior devs. They want a straight answer from someone a few steps ahead: is this still worth it, and what should I actually learn?",
+    "believes": ["AI can code, so CS might not be worth it", "I have to learn every new tool", "I need one more course before building"],
+    "fears": ["No junior jobs left by graduation", "Wasting a year on the wrong framework", "Shipping something nobody uses"],
+    "tried": ["Tutorial after tutorial", "Side projects that never ship", "Following AI news accounts", "Mass-applying with class projects"],
+    "complains_about": ["A new must-learn thing every week", "Half say coding is dead, half say it's booming", "No idea what to build to impress anyone"]
+  },
+  "dream_outcome": "Land their first developer job in the AI era, without wasting a year learning the wrong things.",
+  "pain_points": [
+    {"text": "Is CS even worth it now that AI can code?", "type": "broad", "pain": 5},
+    {"text": "What should I actually be learning right now?", "type": "broad", "pain": 5},
+    {"text": "Which AI tools are worth it, and which are hype?", "type": "tactical", "pain": 4},
+    {"text": "What should I build so I actually get hired?", "type": "broad", "pain": 4},
+    {"text": "I start projects and never finish or ship them", "type": "tactical", "pain": 4},
+    {"text": "How do I switch roles, e.g. SWE to AI engineer?", "type": "broad", "pain": 3},
+    {"text": "How do I get real people to use what I built?", "type": "tactical", "pain": 3},
+    {"text": "Do I need a master's to become an AI engineer?", "type": "tactical", "pain": 3}
+  ],
+  "authority_statement": {
+    "recommended": "I help aspiring developers cut through the AI noise and learn what actually gets them hired.",
+    "alternates": [
+      "I help aspiring developers figure out what's worth learning in the AI era.",
+      "What's worth learning in tech, for aspiring developers."
+    ],
+    "why": "It names the person (aspiring developers), the enemy (the AI noise), and the prize (getting hired). The alternates stop at learning or are too flat to carry a promise."
+  },
+  "hypothesis": {
+    "attributes": [
+      {"name": "Topic", "strength": "possible", "evidence": "'Is CS worth it' is crowded; the 'worth learning vs. skip it' filter is the distinct part."},
+      {"name": "Substance", "strength": "strong", "evidence": "CS grad hired in fintech at peak AI doom, ships real App Store apps, studying AI engineering."},
+      {"name": "Avatar", "strength": "possible", "evidence": "'Aspiring developers' is still broad; anxious CS students and new grads would be sharper."},
+      {"name": "Format", "strength": "possible", "evidence": "A recurring 'Worth it / Skip it' verdict series could become a signature; not consistent yet."},
+      {"name": "Visuals", "strength": "no", "evidence": "Nothing distinctive on screen yet; real apps and real code are the lane to claim."}
+    ],
+    "lane": "The honest filter, two years ahead. Most creators chase AI news, sell doom, or sell shortcuts. Iftekar got hired when everyone said CS was dead, builds with a tool before judging it, and is making the jump to AI engineer in public. The flag: AI made CS more worth it, but the bar went up."
+  },
+  "one_thing": "When an aspiring developer needs to know what's actually worth learning right now, I want to be the first name they think of.",
+  "filter_questions": [
+    "Would this be worth Second-Guessing Sam's time?",
+    "Would it make them trust me more?"
+  ],
+  "footer": "Built with the Niche Interviewer"
+}

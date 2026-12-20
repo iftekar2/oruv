@@ -473,21 +473,149 @@ enum OruvCore {
     DeviceActivityCenter().stopMonitoring([name])
   }
 
-  /// Registers one repeating daily monitor per enabled scheduled shield.
-  /// Days are checked when the interval starts.
+  /// Repeating schedule monitors from earlier builds. iOS never fired
+  /// them at the window's times, so they're only ever stopped now.
+  static let scheduleEndPrefix = "oruv.v2.schedend."
+
+  /// One-off wake-ups at the next moments a scheduled window starts or
+  /// ends: "oruv.v2.tick.<unix seconds>". Repeating daily monitors never
+  /// fired with the app closed; dated one-off ones (the kind that ends quick
+  /// shields) do. Each wake plans the next ones, so the chain runs without
+  /// the app.
+  static let tickPrefix = "oruv.v2.tick."
+  /// With nothing scheduled soon, wake anyway to plan again.
+  static let tickRefresh: TimeInterval = 12 * 3600
+
+  /// Length of a window in minutes; overnight windows wrap past midnight.
+  static func windowLength(_ sh: ShieldSpec) -> Int {
+    guard let s = sh.startMinute, let e = sh.endMinute else { return 0 }
+    return ((e - s) % 1440 + 1440) % 1440
+  }
+
+  /// The next `count` moments after `now` when any enabled scheduled
+  /// shield's window starts or ends.
+  static func nextBoundaries(after now: Date, count: Int) -> [Date] {
+    let cal = Calendar.current
+    let today = cal.startOfDay(for: now)
+    var out = Set<Date>()
+    for sh in loadShields() where sh.enabled && sh.isScheduled {
+      guard let s = sh.startMinute, windowLength(sh) > 0 else { continue }
+      for offset in -1...8 {
+        guard let day = cal.date(byAdding: .day, value: offset, to: today),
+              sh.days.contains(isoWeekday(day, calendar: cal)),
+              let start = cal.date(byAdding: .minute, value: s, to: day) else { continue }
+        out.insert(start)
+        out.insert(start.addingTimeInterval(Double(windowLength(sh)) * 60))
+      }
+    }
+    return Array(out.filter { $0 > now.addingTimeInterval(1) }.sorted().prefix(count))
+  }
+
+  /// When a tick wakes, from its name.
+  static func tickTarget(_ name: String) -> Date? {
+    guard name.hasPrefix(tickPrefix), let t = Double(name.dropFirst(tickPrefix.count)) else { return nil }
+    return Date(timeIntervalSince1970: t)
+  }
+
+  /// Keeps one-off wake-ups registered for the next two boundaries (two, so
+  /// one failed wake doesn't break the chain). `force` re-registers them
+  /// even if they look registered: the app does that on every open, in case
+  /// iOS dropped them. A tick re-registered early ends early; the monitor
+  /// extension ignores that (see `tickTarget`).
+  static func planTicks(at now: Date = Date(), force: Bool = false) {
+    let center = DeviceActivityCenter()
+    var targets = nextBoundaries(after: now, count: 2)
+    if targets.isEmpty || targets[0].timeIntervalSince(now) > tickRefresh {
+      targets = [now.addingTimeInterval(tickRefresh)]
+    }
+    targets = targets.filter { $0.timeIntervalSince(now) <= tickRefresh }
+    let want = Set(targets.map { DeviceActivityName(tickPrefix + String(Int($0.timeIntervalSince1970))) })
+    let known = Set((defaults?.stringArray(forKey: "oruv.v2.ticks") ?? []).map { DeviceActivityName($0) })
+    let listed = Set(center.activities.filter { $0.rawValue.hasPrefix(tickPrefix) })
+    let stale = known.union(listed).subtracting(want)
+    if !stale.isEmpty { center.stopMonitoring(Array(stale)) }
+    let cal = Calendar.current
+    let parts: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+    var registered: [String] = []
+    for name in want {
+      guard let until = tickTarget(name.rawValue) else { continue }
+      if !force && known.contains(name) { registered.append(name.rawValue); continue }
+      // Apple wants intervals of at least 15 minutes, so short ones start in the past.
+      let start = min(now, until.addingTimeInterval(-15 * 60 - 5))
+      let schedule = DeviceActivitySchedule(
+        intervalStart: cal.dateComponents(parts, from: start),
+        intervalEnd: cal.dateComponents(parts, from: until),
+        repeats: false)
+      do {
+        try center.startMonitoring(name, during: schedule)
+        registered.append(name.rawValue)
+        log("tick set for \(until)")
+      } catch {
+        log("tick failed for \(until): \(error)")
+      }
+    }
+    defaults?.set(registered, forKey: "oruv.v2.ticks")
+  }
+
+  /// Plans the schedule wake-ups from the shields as they are now, and
+  /// stops the repeating monitors earlier builds registered.
   static func syncScheduleMonitors() {
     let center = DeviceActivityCenter()
-    let ours = center.activities.filter { $0.rawValue.hasPrefix(schedulePrefix) }
-    center.stopMonitoring(ours)
-    for sh in loadShields() where sh.enabled && sh.isScheduled {
-      guard let s = sh.startMinute, let e = sh.endMinute else { continue }
-      let schedule = DeviceActivitySchedule(
-        intervalStart: DateComponents(hour: s / 60, minute: s % 60),
-        intervalEnd: DateComponents(hour: e / 60, minute: e % 60),
-        repeats: true
-      )
-      try? center.startMonitoring(DeviceActivityName(schedulePrefix + sh.id), during: schedule)
+    let old = center.activities.filter {
+      $0.rawValue.hasPrefix(schedulePrefix) || $0.rawValue.hasPrefix(scheduleEndPrefix)
+        || !$0.rawValue.hasPrefix("oruv.v2.")
     }
+    if !old.isEmpty { center.stopMonitoring(old) }
+    planTicks(force: true)
+  }
+
+  /// Records scheduled windows opening and closing as sched_start and
+  /// sched_end events, which the app turns into protected time. Only shields
+  /// that block something count. Safe to call any time: it compares with
+  /// what it saw last.
+  static func noteWindows(at now: Date = Date()) {
+    guard let d = defaults else { return }
+    let key = "oruv.v2.windows"
+    var open = (d.dictionary(forKey: key) as? [String: Double]) ?? [:]
+    let shields = loadShields()
+    var current: [String: Date] = [:]
+    for sh in shields {
+      guard let start = windowStart(sh, at: now) else { continue }
+      let sel = loadSelection(sh.id)
+      if sel.applicationTokens.isEmpty && sel.categoryTokens.isEmpty && sel.webDomainTokens.isEmpty { continue }
+      current[sh.id] = start
+    }
+    for (id, ms) in open {
+      let start = Date(timeIntervalSince1970: ms)
+      if let c = current[id], abs(c.timeIntervalSince(start)) < 1 { continue }
+      // Closed at its scheduled end if that has passed, else now (switched off).
+      var end = now
+      if let sh = shields.first(where: { $0.id == id }) {
+        let planned = start.addingTimeInterval(Double(windowLength(sh)) * 60)
+        if planned <= now { end = planned }
+      }
+      appendEvent(.init(id: newId(), type: "sched_end", at: end, shieldId: id))
+      open[id] = nil
+    }
+    for (id, start) in current where open[id] == nil {
+      appendEvent(.init(id: newId(), type: "sched_start", at: start, shieldId: id))
+      open[id] = start.timeIntervalSince1970
+    }
+    d.set(open, forKey: key)
+  }
+
+  // MARK: - Log
+
+  /// The last 200 lines from the app and extensions, for debugging
+  /// blocking that happens while the app is closed.
+  static func log(_ line: String) {
+    guard let d = defaults else { return }
+    let f = DateFormatter()
+    f.dateFormat = "MM-dd HH:mm:ss"
+    var lines = d.stringArray(forKey: "oruv.v2.log") ?? []
+    lines.append(f.string(from: Date()) + " " + line)
+    if lines.count > 200 { lines.removeFirst(lines.count - 200) }
+    d.set(lines, forKey: "oruv.v2.log")
   }
 
   /// Stops monitors left behind by the pre-redesign app and clears its store.
