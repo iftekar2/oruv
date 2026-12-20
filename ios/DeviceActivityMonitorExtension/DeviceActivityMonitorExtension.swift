@@ -65,10 +65,16 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     }
   }
 
+  /// Doomscroll alerts: every 5 minutes of social and games (see
+  /// OruvCore.nudgeReached).
   /// Doomscroll Detox: a heads-up at 25 minutes of social apps, and at 30
   /// they lock until midnight and the day counts as missed.
   override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
     super.eventDidReachThreshold(event, activity: activity)
+    if activity == OruvCore.nudgeActivity {
+      if let m = OruvCore.nudgeMinutes(event) { OruvCore.nudgeReached(minutes: m) }
+      return
+    }
     guard activity.rawValue == OruvCore.challengePrefix + OruvCore.detoxId,
           let c = OruvCore.loadChallenges().first(where: { $0.id == OruvCore.detoxId }) else { return }
     let now = Date()

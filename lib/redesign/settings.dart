@@ -182,6 +182,28 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: () => s.setSetting(() => s.challengeReminders = !s.challengeReminders),
                 ),
                 _SwitchRow(
+                  icon: Icons.notifications_active_outlined,
+                  title: 'Doomscroll alerts',
+                  sub: 'A nudge after 30 minutes in a row on social or games, then more often',
+                  value: s.doomscrollAlerts,
+                  onTap: () async {
+                    final msg = await s.setDoomscrollAlerts(!s.doomscrollAlerts);
+                    if (msg != null) _toast(msg);
+                  },
+                ),
+                if (s.doomscrollAlerts && s.live)
+                  _Row(
+                    icon: Icons.apps_rounded,
+                    title: 'Apps to watch',
+                    sub: s.doomscrollApps == 0
+                        ? 'Pick Social and Games'
+                        : s.doomscrollApps == 1 ? '1 app or category' : '${s.doomscrollApps} apps and categories',
+                    onTap: () async {
+                      await s.pickDoomscrollApps();
+                      if (!s.doomscrollAlerts) _toast('Alerts are off: no apps picked');
+                    },
+                  ),
+                _SwitchRow(
                   icon: Icons.bar_chart_rounded,
                   title: 'Daily summary',
                   sub: 'Every evening at 9 PM',

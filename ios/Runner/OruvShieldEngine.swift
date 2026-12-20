@@ -42,6 +42,7 @@ final class OruvShieldEngine: NSObject {
       // foreground and blocked with the old app's schedules: undo that.
       OruvCore.retireLegacy()
       OruvCore.syncScheduleMonitors()
+      OruvCore.ensureNudgeMonitor()
     }
     OruvCore.reconcile()
     OruvCore.noteWindows()
@@ -214,6 +215,18 @@ final class OruvShieldEngine: NSObject {
         DispatchQueue.main.async { result(true) }
       }
 
+    case "setNudge":
+      // Doomscroll alerts on or off. Returns whether the monitor runs
+      // (false when no apps are picked).
+      let on = args["on"] as? Bool ?? false
+      if on, args["restart"] as? Bool == false, OruvCore.nudgeOn,
+         DeviceActivityCenter().activities.contains(OruvCore.nudgeActivity) {
+        result(true)
+        return
+      }
+      OruvCore.nudgeOn = on
+      result(OruvCore.syncNudgeMonitor())
+
     case "showScreenTime":
       presentScreenTime()
       result(true)
@@ -225,6 +238,9 @@ final class OruvShieldEngine: NSObject {
       OruvCore.remove("events.json")
       OruvCore.saveChallenges([])
       OruvCore.remove(OruvCore.selectionFile(OruvCore.detoxSelection))
+      OruvCore.nudgeOn = false
+      OruvCore.remove(OruvCore.selectionFile(OruvCore.nudgeSelection))
+      OruvCore.syncNudgeMonitor()
       OruvCore.syncChallengeMonitors()
       UNUserNotificationCenter.current().getPendingNotificationRequests { pending in
         UNUserNotificationCenter.current().removePendingNotificationRequests(

@@ -222,6 +222,13 @@ class ShieldEngine {
   Future<void> setChallengeNotifs(List<Map<String, Object?>> items) =>
       _call('setChallengeNotifs', {'items': items});
 
+  /// Turns doomscroll alerts on or off. True when the monitor runs (it
+  /// needs apps picked into selection `nudge`).
+  /// With [restart] false, a monitor that already runs is kept (restarting
+  /// resets the day's count).
+  Future<bool> setNudge(bool on, {bool restart = true}) async =>
+      await _call<bool>('setNudge', {'on': on, 'restart': restart}) ?? false;
+
   /// Opens the native Screen time page (usage data can only be drawn natively).
   Future<void> showScreenTime() => _call('showScreenTime');
 }

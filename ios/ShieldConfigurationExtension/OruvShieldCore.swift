@@ -604,6 +604,168 @@ enum OruvCore {
     d.set(open, forKey: key)
   }
 
+  // MARK: - Doomscroll alerts
+
+  // iOS only reports how many minutes the picked apps were used since the
+  // monitor's interval started, not sessions. So the monitor fires an event
+  // after every 5 minutes of use, and the extension treats events arriving
+  // about 5 minutes apart as one unbroken stretch. A longer gap means the
+  // user stopped, and the stretch starts over.
+
+  static let nudgeActivity = DeviceActivityName("oruv.v2.nudge")
+  /// Selection of the apps and categories (social, games) to watch.
+  static let nudgeSelection = "nudge"
+  static let nudgeStep = 5
+  /// Events stop after this much use in a day.
+  static let nudgeMaxMinutes = 360
+  /// Extra wall-clock time allowed between two events before the stretch
+  /// counts as broken (switching apps briefly, a quick reply).
+  static let nudgeGrace: TimeInterval = 4 * 60
+  private static let nudgeOnKey = "oruv.v2.nudge.on"
+  private static let nudgeStateKey = "oruv.v2.nudge.state"
+
+  static var nudgeOn: Bool {
+    get { defaults?.bool(forKey: nudgeOnKey) ?? false }
+    set { defaults?.set(newValue, forKey: nudgeOnKey) }
+  }
+
+  static func nudgeEventName(_ minutes: Int) -> DeviceActivityEvent.Name {
+    DeviceActivityEvent.Name("u\(minutes)")
+  }
+
+  static func nudgeMinutes(_ event: DeviceActivityEvent.Name) -> Int? {
+    let r = event.rawValue
+    guard r.hasPrefix("u") else { return nil }
+    return Int(r.dropFirst())
+  }
+
+  /// Registers the daily monitor (or stops it). Re-registering restarts the
+  /// day's count from zero, so only call it when the toggle or picks change,
+  /// or when iOS has dropped the monitor. Returns whether it's running.
+  @discardableResult
+  static func syncNudgeMonitor() -> Bool {
+    let center = DeviceActivityCenter()
+    center.stopMonitoring([nudgeActivity])
+    defaults?.removeObject(forKey: nudgeStateKey)
+    let sel = loadSelection(nudgeSelection)
+    guard nudgeOn,
+          !(sel.applicationTokens.isEmpty && sel.categoryTokens.isEmpty && sel.webDomainTokens.isEmpty)
+    else { return false }
+    var events: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
+    for m in stride(from: nudgeStep, through: nudgeMaxMinutes, by: nudgeStep) {
+      events[nudgeEventName(m)] = DeviceActivityEvent(
+        applications: sel.applicationTokens,
+        categories: sel.categoryTokens,
+        webDomains: sel.webDomainTokens,
+        threshold: DateComponents(hour: m / 60, minute: m % 60))
+    }
+    let schedule = DeviceActivitySchedule(
+      intervalStart: DateComponents(hour: 0, minute: 0),
+      intervalEnd: DateComponents(hour: 23, minute: 59),
+      repeats: true)
+    do {
+      try center.startMonitoring(nudgeActivity, during: schedule, events: events)
+      log("nudge monitor set (\(events.count) events)")
+      return true
+    } catch {
+      log("nudge monitor failed: \(error)")
+      return false
+    }
+  }
+
+  /// Registers the monitor if it should run but iOS doesn't list it.
+  static func ensureNudgeMonitor() {
+    guard nudgeOn else { return }
+    if !DeviceActivityCenter().activities.contains(nudgeActivity) { syncNudgeMonitor() }
+  }
+
+  /// The minute marks that get a notification: 30, 45, 55, 65, then every 5.
+  static func nextNudgeLevel(after level: Int) -> Int {
+    switch level {
+    case ..<30: return 30
+    case ..<45: return 45
+    case ..<55: return 55
+    case ..<65: return 65
+    default: return level + 5
+    }
+  }
+
+  private struct NudgeState: Codable {
+    var day: String
+    var lastMinutes: Int
+    var lastAt: Date
+    var streakStart: Date
+    var streakMinutes: Int
+    var alerted: Int
+    var lastNoteId: String?
+  }
+
+  /// The monitor saw `minutes` of use today. Extends or restarts the
+  /// stretch and notifies when it crosses the next mark. Uses UserDefaults
+  /// only, so it stays quick inside the extension.
+  static func nudgeReached(minutes: Int, at now: Date = Date()) {
+    guard let d = defaults else { return }
+    let day = dayKey(now)
+    var st = d.data(forKey: nudgeStateKey).flatMap { try? JSONDecoder().decode(NudgeState.self, from: $0) }
+    if st?.day != day { st = nil }
+    // iOS sometimes delivers an event twice.
+    if let s = st, minutes <= s.lastMinutes { return }
+
+    let step = TimeInterval(nudgeStep * 60)
+    var s: NudgeState
+    if var prev = st {
+      let used = minutes - prev.lastMinutes
+      if now.timeIntervalSince(prev.lastAt) <= TimeInterval(used * 60) + nudgeGrace {
+        prev.streakMinutes += used
+      } else {
+        prev.streakMinutes = nudgeStep
+        prev.streakStart = now.addingTimeInterval(-step)
+        prev.alerted = 0
+      }
+      prev.lastMinutes = minutes
+      prev.lastAt = now
+      s = prev
+    } else {
+      s = NudgeState(day: day, lastMinutes: minutes, lastAt: now,
+                     streakStart: now.addingTimeInterval(-step), streakMinutes: nudgeStep, alerted: 0)
+    }
+
+    var level = s.alerted
+    while nextNudgeLevel(after: level) <= s.streakMinutes { level = nextNudgeLevel(after: level) }
+    if level > s.alerted {
+      s.alerted = level
+      let id = "oruv.nudge.\(day).\(s.streakMinutes)"
+      // Keep one alert on the lock screen: the newest.
+      if let old = s.lastNoteId {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [old])
+      }
+      s.lastNoteId = id
+      let (title, body) = nudgeText(minutes: s.streakMinutes, since: s.streakStart)
+      notify(id: id, title: title, body: body)
+      log("nudge \(s.streakMinutes) min in a row")
+    }
+    if let data = try? JSONEncoder().encode(s) { d.set(data, forKey: nudgeStateKey) }
+  }
+
+  static func nudgeText(minutes: Int, since: Date) -> (String, String) {
+    let f = DateFormatter()
+    f.timeStyle = .short
+    f.dateStyle = .none
+    let t = f.string(from: since)
+    let span = minutes >= 60 && minutes % 60 == 0
+      ? "\(minutes / 60) hour\(minutes == 60 ? "" : "s")"
+      : "\(minutes) minutes"
+    let title = "You’ve been scrolling for \(span)"
+    let body: String
+    switch minutes {
+    case ..<45: body = "Nonstop since \(t). Is this still what you want to be doing?"
+    case ..<55: body = "Since \(t), without a break. A short walk beats the next post."
+    case ..<75: body = "Still going since \(t). Put the phone down for a few minutes."
+    default: body = "You’ve been at it since \(t). Oru’s asking you to stop here."
+    }
+    return (title, body)
+  }
+
   // MARK: - Log
 
   /// The last 200 lines from the app and extensions, for debugging

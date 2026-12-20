@@ -688,6 +688,13 @@ class OruvState extends ChangeNotifier {
   /// Kept on the phone only.
   bool challengeReminders = true;
 
+  /// Doomscroll alerts: notifications at 30, 45, 55, 65 minutes (then every
+  /// 5) of unbroken use of the picked apps. Kept on the phone only.
+  bool doomscrollAlerts = true;
+
+  /// How many apps and categories the alerts watch.
+  int doomscrollApps = 0;
+
   void setSetting(VoidCallback change) {
     final allowBefore = allowOneMinute;
     final remindBefore = challengeReminders;
@@ -1244,6 +1251,7 @@ class OruvState extends ChangeNotifier {
       quick.domains = sel.domains;
       onboardingApps = [];
       notifyListeners();
+      await ensureDoomscrollAlerts();
       await _pushShields();
       await _repo.upsertShield(quick.toRow());
     } catch (e) {
@@ -1447,6 +1455,61 @@ class OruvState extends ChangeNotifier {
     return sel != null && sel.total > 0;
   }
 
+  /// Native selection the doomscroll alerts watch (social, games).
+  static const nudgeSelectionId = 'nudge';
+  static const _nudgeKey = 'oruv.doomscrollAlerts';
+
+  /// Turns doomscroll alerts on (asking for apps the first time) or off.
+  /// Returns a message to show when it couldn't turn on.
+  Future<String?> setDoomscrollAlerts(bool on) async {
+    if (!live) {
+      doomscrollAlerts = on;
+      notifyListeners();
+      return null;
+    }
+    if (on) {
+      if (doomscrollApps == 0 && !await pickDoomscrollApps()) return 'Pick Social and Games to turn alerts on';
+      await askForNotifications();
+    }
+    final running = await _engine.setNudge(on);
+    doomscrollAlerts = on && running;
+    (await _prefs).setBool(_nudgeKey, doomscrollAlerts);
+    notifyListeners();
+    return on && !running ? 'Couldn’t turn alerts on' : null;
+  }
+
+  /// Alerts are on by default. Until the user picks apps for them, they
+  /// watch the Quick shield's apps (the ones picked in onboarding). Keeps the
+  /// running monitor as is, so the day's count isn't reset.
+  Future<void> ensureDoomscrollAlerts() async {
+    if (!live || !doomscrollAlerts) return;
+    try {
+      if (doomscrollApps == 0) {
+        doomscrollApps = (await _engine.copySelection(quick.id, nudgeSelectionId)).total;
+      }
+      if (doomscrollApps > 0) await _engine.setNudge(true, restart: false);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('doomscroll alerts failed: $e');
+    }
+  }
+
+  /// Opens Apple's picker for the apps the alerts watch. False if cancelled
+  /// or nothing picked.
+  Future<bool> pickDoomscrollApps() async {
+    if (!live) return true;
+    final sel = await _engine.pickApps(nudgeSelectionId, title: 'Pick Social and Games');
+    if (sel == null) return false;
+    doomscrollApps = sel.total;
+    // New picks restart the monitor; none left turns the alerts off.
+    if (doomscrollAlerts) {
+      doomscrollAlerts = await _engine.setNudge(true);
+      (await _prefs).setBool(_nudgeKey, doomscrollAlerts);
+    }
+    notifyListeners();
+    return sel.total > 0;
+  }
+
   /// Asks for notification permission the first time a challenge starts.
   Future<void> askForNotifications() async {
     if (!live) return;
@@ -1584,6 +1647,8 @@ class OruvState extends ChangeNotifier {
     dailySummary = false;
     haptics = true;
     challengeReminders = true;
+    doomscrollAlerts = true;
+    doomscrollApps = 0;
     blockLogs.clear();
     quick = _quickShield();
     shields = _defaultShields();
@@ -1678,6 +1743,9 @@ class OruvState extends ChangeNotifier {
 
       final prefs = await _prefs;
       challengeReminders = prefs.getBool(_remindersKey) ?? true;
+      doomscrollAlerts = prefs.getBool(_nudgeKey) ?? true;
+      doomscrollApps = (await _engine.selection(nudgeSelectionId)).total;
+      await ensureDoomscrollAlerts();
       for (final c in challenges) {
         c.started = false;
         c.days.clear();
