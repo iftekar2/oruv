@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -105,24 +104,17 @@ class _MockBodyState extends State<_MockBody> {
   bool get week => widget.week;
   OruvState get s => widget.s;
 
-  /// Today view: the tapped hour. Hero and Most used show only that hour
-  /// until it clears itself (same as the native report).
+  /// The tapped hour (today) or day (week). Hero and Most used show only it,
+  /// and it stays picked: tapping the current hour or today's bar (or the
+  /// picked bar again) goes back to the whole day or week (same as the
+  /// native report).
   int? _hour;
-  Timer? _hourTimer;
-
-  @override
-  void dispose() {
-    _hourTimer?.cancel();
-    super.dispose();
-  }
 
   void _tapHour(int i, List<int> b) {
-    if (week || b[i] == 0) return;
-    _hourTimer?.cancel();
-    setState(() => _hour = _hour == i ? null : i);
-    _hourTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _hour = null);
-    });
+    final current = week ? b.length - 1 : DateTime.now().hour;
+    final back = i == current || i == _hour;
+    if (!back && b[i] == 0) return;
+    setState(() => _hour = back ? null : i);
   }
 
   static String _hourRange(int h) {
@@ -130,16 +122,26 @@ class _MockBodyState extends State<_MockBody> {
     return '${f(h)} – ${f(h + 1)}';
   }
 
-  /// Sample: two to four of the day's apps in an hour, split unevenly.
+  /// "Tuesday", or "Today" for the week's last day.
+  static String _dayName(int i) {
+    const long = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    return i == 6 ? 'Today' : long[DateTime.now().subtract(Duration(days: 6 - i)).weekday - 1];
+  }
+
+  String _pickedSubtitle(int i) => !week ? 'from ${_hourRange(i)}' : (i == 6 ? 'today' : 'on ${_dayName(i)}');
+
+  String _pickedTitle(int i) => !week ? 'Used ${_hourRange(i)}' : (i == 6 ? 'Used today' : 'Used on ${_dayName(i)}');
+
+  /// Sample: a few of the apps in an hour (more in a day), split unevenly.
   List<_Use> _hourApps(int h, int minutes, List<_Use> day) {
     if (minutes == 0 || day.isEmpty) return [];
-    final r = math.Random(h * 31 + 7);
-    final pool = [...day.take(6)]..shuffle(r);
-    final n = math.min(pool.length, 2 + r.nextInt(3));
+    final r = math.Random(h * 31 + (week ? 101 : 7));
+    final pool = [...day.take(week ? 10 : 6)]..shuffle(r);
+    final n = math.min(pool.length, week ? 4 + r.nextInt(4) : 2 + r.nextInt(3));
     final w = [for (var i = 0; i < n; i++) 1 + r.nextInt(6)];
     final sum = w.fold<int>(0, (a, b) => a + b);
     final out = [
-      for (var i = 0; i < n; i++) _Use(pool[i].app, minutes * w[i] ~/ sum, 1 + r.nextInt(4)),
+      for (var i = 0; i < n; i++) _Use(pool[i].app, minutes * w[i] ~/ sum, (week ? 6 : 1) + r.nextInt(week ? 20 : 4)),
     ].where((u) => u.min > 0).toList()..sort((a, b) => b.min.compareTo(a.min));
     return out;
   }
@@ -203,7 +205,7 @@ class _MockBodyState extends State<_MockBody> {
           labels: dayNames,
           headline: hour != null ? fmtMin(b[hour]) : fmtMin(week ? total / days : total),
           subtitle: hour != null
-              ? 'from ${_hourRange(hour)}'
+              ? _pickedSubtitle(hour)
               : week
               ? 'a day on average · ${fmtMin(total)} this week'
               : 'so far today',
@@ -232,7 +234,7 @@ class _MockBodyState extends State<_MockBody> {
             ],
           ),
           const SizedBox(height: 26),
-          _Title(hour == null ? 'Most used' : 'Used ${_hourRange(hour)}'),
+          _Title(hour == null ? 'Most used' : _pickedTitle(hour)),
           for (final u in apps)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -256,7 +258,7 @@ class _MockBodyState extends State<_MockBody> {
                         _Bar(u.min / apps.first.min),
                         const SizedBox(height: 5),
                         Text(
-                          'Opened ${week ? math.max(1, u.opens ~/ days) : u.opens} times${week ? ' a day' : ''}',
+                          'Opened ${week && hour == null ? math.max(1, u.opens ~/ days) : u.opens} times${week && hour == null ? ' a day' : ''}',
                           style: oText(11.5, c: OC.muted, w: FontWeight.w700),
                         ),
                       ],
@@ -359,7 +361,7 @@ class _Chart extends StatelessWidget {
                                 builder: (_, v, __) => Container(
                                   height: buckets[i] > 0 ? math.max(4, 110 * v) : 3,
                                   decoration: BoxDecoration(
-                                    // A tapped hour stands out; the rest fade back.
+                                    // A tapped bar stands out; the rest fade back.
                                     color: white.withValues(
                                       alpha: selected != null
                                           ? (selected == i ? 1 : 0.22)
