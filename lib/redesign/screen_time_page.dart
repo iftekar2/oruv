@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -91,10 +92,57 @@ class _Use {
 }
 
 /// Same layout as the native report, from sample numbers.
-class _MockBody extends StatelessWidget {
+class _MockBody extends StatefulWidget {
   const _MockBody({super.key, required this.week, required this.s});
   final bool week;
   final OruvState s;
+
+  @override
+  State<_MockBody> createState() => _MockBodyState();
+}
+
+class _MockBodyState extends State<_MockBody> {
+  bool get week => widget.week;
+  OruvState get s => widget.s;
+
+  /// Today view: the tapped hour. Hero and Most used show only that hour
+  /// until it clears itself (same as the native report).
+  int? _hour;
+  Timer? _hourTimer;
+
+  @override
+  void dispose() {
+    _hourTimer?.cancel();
+    super.dispose();
+  }
+
+  void _tapHour(int i, List<int> b) {
+    if (week || b[i] == 0) return;
+    _hourTimer?.cancel();
+    setState(() => _hour = _hour == i ? null : i);
+    _hourTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _hour = null);
+    });
+  }
+
+  static String _hourRange(int h) {
+    String f(int x) => '${x % 12 == 0 ? 12 : x % 12} ${x % 24 < 12 ? 'AM' : 'PM'}';
+    return '${f(h)} – ${f(h + 1)}';
+  }
+
+  /// Sample: two to four of the day's apps in an hour, split unevenly.
+  List<_Use> _hourApps(int h, int minutes, List<_Use> day) {
+    if (minutes == 0 || day.isEmpty) return [];
+    final r = math.Random(h * 31 + 7);
+    final pool = [...day.take(6)]..shuffle(r);
+    final n = math.min(pool.length, 2 + r.nextInt(3));
+    final w = [for (var i = 0; i < n; i++) 1 + r.nextInt(6)];
+    final sum = w.fold<int>(0, (a, b) => a + b);
+    final out = [
+      for (var i = 0; i < n; i++) _Use(pool[i].app, minutes * w[i] ~/ sum, 1 + r.nextInt(4)),
+    ].where((u) => u.min > 0).toList()..sort((a, b) => b.min.compareTo(a.min));
+    return out;
+  }
 
   // Share of the day by hour, roughly how a phone gets used.
   static const _shape = [0, 0, 0, 0, 0, 0, 1, 4, 6, 3, 2, 3, 5, 3, 2, 2, 3, 4, 5, 6, 8, 9, 6, 2];
@@ -138,7 +186,9 @@ class _MockBody extends StatelessWidget {
     final b = _buckets;
     final total = b.fold<int>(0, (a, x) => a + x);
     final days = week ? math.max(1, b.take(6).where((x) => x > 0).length + 1) : 1;
-    final apps = _apps(total);
+    final dayApps = _apps(total);
+    final hour = _hour;
+    final apps = hour == null ? dayApps : _hourApps(hour, b[hour], dayApps);
     final pickups = week ? 640 : 86;
     final alerts = week ? 910 : 124;
 
@@ -151,8 +201,14 @@ class _MockBody extends StatelessWidget {
           buckets: b,
           week: week,
           labels: dayNames,
-          headline: fmtMin(week ? total / days : total),
-          subtitle: week ? 'a day on average · ${fmtMin(total)} this week' : 'so far today',
+          headline: hour != null ? fmtMin(b[hour]) : fmtMin(week ? total / days : total),
+          subtitle: hour != null
+              ? 'from ${_hourRange(hour)}'
+              : week
+              ? 'a day on average · ${fmtMin(total)} this week'
+              : 'so far today',
+          selected: hour,
+          onTap: (i) => _tapHour(i, b),
         ),
         if (total == 0)
           Padding(
@@ -176,7 +232,7 @@ class _MockBody extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 26),
-          const _Title('Most used'),
+          _Title(hour == null ? 'Most used' : 'Used ${_hourRange(hour)}'),
           for (final u in apps)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -234,7 +290,11 @@ class _Chart extends StatelessWidget {
     required this.labels,
     required this.headline,
     required this.subtitle,
+    this.selected,
+    this.onTap,
   });
+  final int? selected;
+  final ValueChanged<int>? onTap;
   final List<int> buckets;
   final bool week;
   final List<String> labels;
@@ -285,19 +345,30 @@ class _Chart extends StatelessWidget {
                     children: [
                       for (var i = 0; i < buckets.length; i++)
                         Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(horizontal: gap / 2),
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween(begin: 0, end: buckets[i] / top),
-                              duration: Duration(milliseconds: 500 + i * (week ? 70 : 15)),
-                              curve: Curves.easeOutCubic,
-                              builder: (_, v, __) => Container(
-                                height: buckets[i] > 0 ? math.max(4, 110 * v) : 3,
-                                decoration: BoxDecoration(
-                                  color: white.withValues(
-                                    alpha: (week ? i == buckets.length - 1 : i == now) ? 1 : 0.42,
+                          // The whole column is the tap target: the bars are thin.
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onTap == null ? null : () => onTap!(i),
+                            child: Container(
+                              alignment: Alignment.bottomCenter,
+                              padding: EdgeInsets.symmetric(horizontal: gap / 2),
+                              child: TweenAnimationBuilder<double>(
+                                tween: Tween(begin: 0, end: buckets[i] / top),
+                                duration: Duration(milliseconds: 500 + i * (week ? 70 : 15)),
+                                curve: Curves.easeOutCubic,
+                                builder: (_, v, __) => Container(
+                                  height: buckets[i] > 0 ? math.max(4, 110 * v) : 3,
+                                  decoration: BoxDecoration(
+                                    // A tapped hour stands out; the rest fade back.
+                                    color: white.withValues(
+                                      alpha: selected != null
+                                          ? (selected == i ? 1 : 0.22)
+                                          : (week ? i == buckets.length - 1 : i == now)
+                                          ? 1
+                                          : 0.42,
+                                    ),
+                                    borderRadius: BorderRadius.circular(week ? 6 : 3),
                                   ),
-                                  borderRadius: BorderRadius.circular(week ? 6 : 3),
                                 ),
                               ),
                             ),

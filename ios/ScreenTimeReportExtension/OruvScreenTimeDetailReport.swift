@@ -29,6 +29,9 @@ struct OruvScreenTimeDetailConfiguration: @unchecked Sendable {
   let bucketStarts: [Date]
   let total: TimeInterval
   let apps: [OruvUsageApp]
+  /// Today view only: the apps used in each hour, most used first (empty
+  /// for the week view). Shown when an hour's bar is tapped.
+  let hourApps: [[OruvUsageApp]]
   let pickups: Int
   let notifications: Int
   let firstPickup: Date?
@@ -46,6 +49,7 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
     var isWeek = false
     var byBucket: [Int: TimeInterval] = [:]
     var apps: [String: (token: ApplicationToken?, name: String, secs: TimeInterval, pickups: Int, notifs: Int)] = [:]
+    var hourly: [Int: [String: (token: ApplicationToken?, name: String, secs: TimeInterval, pickups: Int, notifs: Int)]] = [:]
     var pickups = 0
     var notifications = 0
     var firstPickup: Date?
@@ -53,6 +57,7 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
     for await activity in data {
       for await segment in activity.activitySegments {
         let start = segment.dateInterval.start
+        var hour: Int?
         if segment.dateInterval.duration > 2 * 3600 {
           isWeek = true
           let ago = cal.dateComponents([.day], from: cal.startOfDay(for: start), to: today).day ?? 0
@@ -60,7 +65,8 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
           byBucket[6 - ago, default: 0] += segment.totalActivityDuration
         } else {
           guard cal.isDate(start, inSameDayAs: today) else { continue }
-          byBucket[cal.component(.hour, from: start), default: 0] += segment.totalActivityDuration
+          hour = cal.component(.hour, from: start)
+          byBucket[hour!, default: 0] += segment.totalActivityDuration
         }
         if let fp = segment.firstPickup, cal.isDate(fp, inSameDayAs: today) {
           firstPickup = min(firstPickup ?? fp, fp)
@@ -74,6 +80,13 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
             a.pickups += app.numberOfPickups
             a.notifs += app.numberOfNotifications
             apps[key] = a
+            if let hour {
+              var h = hourly[hour]?[key] ?? (app.application.token, name, 0, 0, 0)
+              h.secs += app.totalActivityDuration
+              h.pickups += app.numberOfPickups
+              h.notifs += app.numberOfNotifications
+              hourly[hour, default: [:]][key] = h
+            }
             pickups += app.numberOfPickups
             notifications += app.numberOfNotifications
           }
@@ -88,6 +101,13 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
         : cal.date(byAdding: .hour, value: i, to: today) ?? today
     }
     let buckets = (0..<count).map { byBucket[$0] ?? 0 }
+    let hourApps: [[OruvUsageApp]] = isWeek ? [] : (0..<24).map { h in
+      (hourly[h] ?? [:])
+        .map { OruvUsageApp(id: $0.key, token: $0.value.token, name: $0.value.name,
+                            seconds: $0.value.secs, pickups: $0.value.pickups, notifications: $0.value.notifs) }
+        .filter { $0.seconds >= 30 }
+        .sorted { $0.seconds > $1.seconds }
+    }
     return OruvScreenTimeDetailConfiguration(
       isWeek: isWeek,
       buckets: buckets,
@@ -98,6 +118,7 @@ nonisolated struct OruvScreenTimeDetailReport: DeviceActivityReportScene {
                             seconds: $0.value.secs, pickups: $0.value.pickups, notifications: $0.value.notifs) }
         .filter { $0.seconds >= 60 }
         .sorted { $0.seconds > $1.seconds },
+      hourApps: hourApps,
       pickups: pickups,
       notifications: notifications,
       firstPickup: firstPickup)
@@ -134,6 +155,7 @@ private func rounded(_ size: CGFloat, _ weight: Font.Weight = .heavy) -> Font {
 
 private func fmt(_ seconds: TimeInterval) -> String {
   let m = Int(seconds / 60)
+  if m == 0 { return seconds > 0 ? "<1m" : "0m" }
   let h = m / 60, r = m % 60
   if h == 0 { return "\(r)m" }
   return r == 0 ? "\(h)h" : "\(h)h \(r)m"
@@ -142,6 +164,32 @@ private func fmt(_ seconds: TimeInterval) -> String {
 struct OruvScreenTimeDetailView: View {
   let configuration: OruvScreenTimeDetailConfiguration
   @State private var showAllApps = false
+  /// Today view: the hour whose bar was tapped. The hero and Most used
+  /// show only that hour until it clears itself a few seconds later.
+  @State private var hour: Int?
+  @State private var hourTap = 0
+  private static let hourHold: UInt64 = 4_000_000_000
+
+  private func tapHour(_ i: Int) {
+    guard !c.isWeek, c.buckets[i] > 0 else { return }
+    withAnimation(.easeInOut(duration: 0.2)) { hour = hour == i ? nil : i }
+    hourTap += 1
+    let tap = hourTap
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: Self.hourHold)
+      guard tap == hourTap else { return }
+      withAnimation(.easeInOut(duration: 0.25)) { hour = nil }
+    }
+  }
+
+  /// "6 PM – 7 PM"
+  private func hourRange(_ i: Int) -> String {
+    let f = DateFormatter()
+    f.dateFormat = "h a"
+    let start = c.bucketStarts[i]
+    let end = start.addingTimeInterval(3600)
+    return "\(f.string(from: start)) – \(f.string(from: end))"
+  }
 
   private var c: OruvScreenTimeDetailConfiguration { configuration }
 
@@ -187,10 +235,11 @@ struct OruvScreenTimeDetailView: View {
     let top = max(c.isWeek ? 3600 : 300, c.buckets.max() ?? 1)
     let now = Calendar.current.component(.hour, from: Date())
     return VStack(alignment: .leading, spacing: 0) {
-      Text(fmt(headline))
+      Text(fmt(hour.map { c.buckets[$0] } ?? headline))
         .font(rounded(40))
         .foregroundColor(.white)
-      Text(subtitle)
+        .contentTransition(.numericText())
+      Text(hour.map { "from \(hourRange($0))" } ?? subtitle)
         .font(rounded(14, .bold))
         .foregroundColor(.white.opacity(0.85))
         .padding(.top, -2)
@@ -198,10 +247,15 @@ struct OruvScreenTimeDetailView: View {
       HStack(alignment: .bottom, spacing: c.isWeek ? 10 : 3) {
         ForEach(Array(c.buckets.enumerated()), id: \.offset) { i, v in
           let current = c.isWeek ? i == c.buckets.count - 1 : i == now
+          // A tapped hour stands out; the rest fade back.
+          let opacity: Double = hour.map { $0 == i ? 1 : 0.22 } ?? (current ? 1 : 0.42)
           RoundedRectangle(cornerRadius: c.isWeek ? 6 : 3)
-            .fill(Color.white.opacity(current ? 1 : 0.42))
+            .fill(Color.white.opacity(opacity))
             .frame(height: v > 0 ? max(4, 110 * CGFloat(v / top)) : 3)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            // The whole column is the tap target: the bars are thin.
+            .contentShape(Rectangle())
+            .onTapGesture { tapHour(i) }
         }
       }
       .frame(height: 110, alignment: .bottom)
@@ -281,10 +335,17 @@ struct OruvScreenTimeDetailView: View {
   // MARK: most used
 
   private var mostUsed: some View {
-    let shown = showAllApps ? c.apps : Array(c.apps.prefix(8))
-    let top = c.apps.first?.seconds ?? 1
+    let list = hour.map { c.hourApps[$0] } ?? c.apps
+    let shown = showAllApps || hour != nil ? list : Array(list.prefix(8))
+    let top = list.first?.seconds ?? 1
     return VStack(alignment: .leading, spacing: 4) {
-      sectionTitle("Most used")
+      sectionTitle(hour.map { "Used \(hourRange($0))" } ?? "Most used")
+      if hour != nil && list.isEmpty {
+        Text("Under a minute in each app.")
+          .font(rounded(14, .bold))
+          .foregroundColor(Ink.muted)
+          .padding(.vertical, 8)
+      }
       ForEach(shown) { app in
         HStack(spacing: 12) {
           icon(app.token)
@@ -310,7 +371,7 @@ struct OruvScreenTimeDetailView: View {
         }
         .padding(.vertical, 8)
       }
-      if c.apps.count > 8 {
+      if hour == nil && c.apps.count > 8 {
         Button {
           withAnimation(.easeInOut(duration: 0.25)) { showAllApps.toggle() }
         } label: {
