@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'auth.dart';
 import 'home.dart';
 import 'onboarding/goal_pages.dart';
 import 'onboarding/intro_pages.dart';
@@ -125,6 +126,14 @@ class _PreviewShell extends StatelessWidget {
       ('Feel your best', () => _jump(const FeelBestPage())),
       ('Analyzing', () => _jump(const AnalyzingPage())),
       ('Save progress', () => _jump(const SaveProgressPage())),
+      ('Email sign-up sheet', () {
+        _jump(const SaveProgressPage());
+        Future.delayed(const Duration(milliseconds: 400), () {
+          final c = _nav.currentContext;
+          if (OruvState.i.name.isEmpty) OruvState.i.name = 'Sam';
+          if (c != null && c.mounted) showEmailAuth(c);
+        });
+      }),
       ('Home (empty)', () => _jump(const HomePage())),
       ('Home (shield off)', () => _jump(const HomePage(), sample: true)),
       ('Home (shield on)', () {
