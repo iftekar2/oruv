@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../mascot.dart';
 import '../native/shield_engine.dart';
@@ -110,7 +111,10 @@ class _NamePageState extends State<NamePage> {
 enum _Perm { unknown, allowed, denied }
 
 /// Screen Time (needed to block anything) and notifications (heads-ups
-/// before and after shields), asked together with a reason for each.
+/// before and after shields, doomscroll alerts), asked together with a
+/// reason for each. Both are required: Continue stays off until both are
+/// allowed. iOS asks for notifications only once, so after a "Don't Allow"
+/// the row opens Settings, and the page checks again on return.
 class PermissionsPage extends StatefulWidget {
   const PermissionsPage({super.key});
 
@@ -118,7 +122,7 @@ class PermissionsPage extends StatefulWidget {
   State<PermissionsPage> createState() => _PermissionsPageState();
 }
 
-class _PermissionsPageState extends State<PermissionsPage> {
+class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingObserver {
   final _engine = ShieldEngine.i;
   _Perm _screen = _Perm.unknown;
   _Perm _notifs = _Perm.unknown;
@@ -126,7 +130,20 @@ class _PermissionsPageState extends State<PermissionsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from Settings (or a system prompt): read both again.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load();
   }
 
   Future<void> _load() async {
@@ -135,10 +152,16 @@ class _PermissionsPageState extends State<PermissionsPage> {
     final n = await _engine.notificationStatus();
     if (!mounted) return;
     setState(() {
-      _screen = st ? _Perm.allowed : _Perm.unknown;
+      // Keep a "denied" shown so the row still offers Try again.
+      _screen = st ? _Perm.allowed : (_screen == _Perm.denied ? _Perm.denied : _Perm.unknown);
       _notifs = switch (n) { 'allowed' => _Perm.allowed, 'denied' => _Perm.denied, _ => _Perm.unknown };
     });
     OruvState.i.screenTimeAllowed = st;
+  }
+
+  Future<void> _openSettings() async {
+    HapticFeedback.selectionClick();
+    await launchUrl(Uri.parse('app-settings:'));
   }
 
   Future<void> _askScreen() async {
@@ -161,7 +184,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ready = _screen == _Perm.allowed;
+    final ready = _screen == _Perm.allowed && _notifs == _Perm.allowed;
     return Scaffold(
       backgroundColor: OC.bg,
       body: SafeArea(
@@ -197,9 +220,10 @@ class _PermissionsPageState extends State<PermissionsPage> {
             _PermRow(
               icon: Icons.notifications_none_rounded,
               title: 'Notifications',
-              body: 'A heads-up before a shield starts, and a note when it ends.',
+              body: 'A heads-up before a shield starts, and a nudge when you’ve been scrolling a while.',
               state: _notifs,
               onTap: _askNotifs,
+              onDenied: _openSettings,
             ),
             const Spacer(),
             AnimatedOpacity(
@@ -212,13 +236,10 @@ class _PermissionsPageState extends State<PermissionsPage> {
                 onTap: ready ? _next : null,
               ),
             ),
-            Pressable(
-              onTap: ready ? null : _next,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(ready ? ' ' : 'Not now',
-                    style: oText(14, c: OC.muted, w: FontWeight.w800)),
-              ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(ready ? ' ' : 'Allow both to continue',
+                  style: oText(14, c: OC.muted, w: FontWeight.w800)),
             ),
           ]),
         ),
@@ -235,8 +256,11 @@ class _PermRow extends StatelessWidget {
     required this.state,
     required this.onTap,
     this.retry = false,
+    this.onDenied,
   });
   final bool retry;
+  /// When set, a denied row shows "Open Settings" and calls this.
+  final VoidCallback? onDenied;
   final IconData icon;
   final String title, body;
   final _Perm state;
@@ -253,6 +277,11 @@ class _PermRow extends StatelessWidget {
       _Perm.denied when retry => Pressable(
           onTap: onTap,
           child: Text('Try again', style: oText(14, c: OC.blue, w: FontWeight.w900)),
+        ),
+      _Perm.denied when onDenied != null => Pressable(
+          onTap: onDenied!,
+          child: Text('Open Settings',
+              textAlign: TextAlign.right, style: oText(14, c: OC.blue, w: FontWeight.w900)),
         ),
       _Perm.denied => Text('Turn on in Settings',
           textAlign: TextAlign.right, style: oText(12.5, c: OC.muted, w: FontWeight.w700)),
