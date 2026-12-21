@@ -688,8 +688,8 @@ class OruvState extends ChangeNotifier {
   /// Kept on the phone only.
   bool challengeReminders = true;
 
-  /// Doomscroll alerts: notifications at 30, 45, 55, 65 minutes (then every
-  /// 5) of unbroken use of the picked apps. Kept on the phone only.
+  /// Doomscroll alerts: notifications at 30 minutes, then every 15, of
+  /// unbroken use of the picked apps. Kept on the phone only.
   bool doomscrollAlerts = true;
 
   /// How many apps and categories the alerts watch.

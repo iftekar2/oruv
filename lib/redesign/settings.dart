@@ -184,7 +184,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 _SwitchRow(
                   icon: Icons.notifications_active_outlined,
                   title: 'Doomscroll alerts',
-                  sub: 'A nudge after 30 minutes in a row on social or games, then more often',
+                  sub: 'A nudge after 30 minutes in a row on social or games, then every 15',
                   value: s.doomscrollAlerts,
                   onTap: () async {
                     final msg = await s.setDoomscrollAlerts(!s.doomscrollAlerts);

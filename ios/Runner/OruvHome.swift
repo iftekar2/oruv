@@ -1310,6 +1310,7 @@ struct StatsSection: View {
 @available(iOS 16.0, *)
 struct ProtectedCard: View {
   let s: HomeSnap
+  @State private var showRest = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -1343,20 +1344,40 @@ struct ProtectedCard: View {
         Text("No protected time yet. Start a shield and Oru starts filling up.")
           .font(oFont(12.5, .bold)).foregroundColor(OC.inkSoft).padding(.top, 6)
       } else {
-        ForEach(Array(s.totals.enumerated()), id: \.offset) { _, t in
-          HStack(spacing: 0) {
-            Circle().fill(Color(argb: t.color)).frame(width: 12, height: 12)
-            Text(t.name).font(oFont(13.5)).foregroundColor(OC.ink).padding(.leading, 10).lineLimit(1)
-            if t.live {
-              LiveTag().padding(.leading, 8)
-            } else if !t.when.isEmpty {
-              Text(t.when.joined(separator: ", ")).font(oFont(11.5, .bold)).foregroundColor(OC.muted)
-                .lineLimit(1).padding(.leading, 8)
+        // Biggest shield first; with three or more, the rest fold into one row.
+        let ranked = s.totals.sorted { $0.minutes > $1.minutes }
+        let rest = Array(ranked.dropFirst())
+        TotalRow(t: ranked[0], note: rest.isEmpty ? nil : "Most protected")
+        if rest.count == 1 {
+          TotalRow(t: rest[0], note: nil)
+        } else if rest.count > 1 {
+          Button {
+            withAnimation(.easeOut(duration: 0.25)) { showRest.toggle() }
+          } label: {
+            HStack(spacing: 0) {
+              HStack(spacing: -4) {
+                ForEach(Array(rest.prefix(3).enumerated()), id: \.offset) { _, t in
+                  Circle().fill(Color(argb: t.color)).frame(width: 12, height: 12)
+                    .overlay(Circle().stroke(Color(argb: 0xFFEEF5FF), lineWidth: 1.5))
+                }
+              }
+              Text("\(rest.count) more shields").font(oFont(13.5)).foregroundColor(OC.ink).padding(.leading, 10)
+              if rest.contains(where: \.live) { LiveTag().padding(.leading, 8) }
+              Spacer(minLength: 8)
+              Text(fmtMin(rest.reduce(0) { $0 + $1.minutes })).font(oFont(13.5, .black)).foregroundColor(OC.ink)
+              Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundColor(OC.muted)
+                .rotationEffect(.degrees(showRest ? 180 : 0)).padding(.leading, 6)
             }
-            Spacer(minLength: 8)
-            Text(fmtMin(t.minutes)).font(oFont(13.5, .black)).foregroundColor(OC.ink)
+            .padding(.top, 10)
+            .contentShape(Rectangle())
           }
-          .padding(.top, 6)
+          .buttonStyle(PressStyle(scale: 0.98))
+          .overlay(alignment: .top) { Rectangle().fill(Color(argb: 0xFFDCE9FB)).frame(height: 1) }
+          .padding(.top, 4)
+          if showRest {
+            ForEach(Array(rest.enumerated()), id: \.offset) { _, t in TotalRow(t: t, note: nil) }
+              .transition(.opacity)
+          }
         }
       }
     }
@@ -1367,6 +1388,42 @@ struct ProtectedCard: View {
                              startPoint: .topLeading, endPoint: .bottomTrailing))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color(argb: 0xFFDCE9FB), lineWidth: 1.5))
     )
+  }
+}
+
+/// One shield in the Protected today card: name and minutes, with when it
+/// ran on a smaller second line.
+@available(iOS 16.0, *)
+struct TotalRow: View {
+  let t: HomeSnap.Total
+  let note: String?
+
+  var times: String {
+    switch t.when.count {
+    case 0: return ""
+    case 1: return t.when[0]
+    default: return "\(t.when.count) times · latest \(t.when[0])"
+    }
+  }
+
+  var body: some View {
+    let sub = [note, times.isEmpty ? nil : times].compactMap { $0 }.joined(separator: " · ")
+    HStack(spacing: 0) {
+      Circle().fill(Color(argb: t.color)).frame(width: 12, height: 12)
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 8) {
+          Text(t.name).font(oFont(13.5)).foregroundColor(OC.ink).lineLimit(1)
+          if t.live { LiveTag() }
+        }
+        if !sub.isEmpty {
+          Text(sub).font(oFont(11.5, .bold)).foregroundColor(OC.muted).lineLimit(1)
+        }
+      }
+      .padding(.leading, 10)
+      Spacer(minLength: 8)
+      Text(fmtMin(t.minutes)).font(oFont(13.5, .black)).foregroundColor(OC.ink)
+    }
+    .padding(.top, 8)
   }
 }
 

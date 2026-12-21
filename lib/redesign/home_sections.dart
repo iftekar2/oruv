@@ -49,12 +49,20 @@ class StatsSection extends StatelessWidget {
   }
 }
 
-class _ProtectedCard extends StatelessWidget {
+class _ProtectedCard extends StatefulWidget {
   const _ProtectedCard({required this.s});
   final OruvState s;
 
   @override
+  State<_ProtectedCard> createState() => _ProtectedCardState();
+}
+
+class _ProtectedCardState extends State<_ProtectedCard> {
+  bool _showRest = false;
+
+  @override
   Widget build(BuildContext context) {
+    final s = widget.s;
     final totals = s.totals;
     final shares = s.shares;
     final pct = s.progress.clamp(0.0, 1.0);
@@ -116,31 +124,103 @@ class _ProtectedCard extends StatelessWidget {
           Text('No protected time yet. Start a shield and Oru starts filling up.',
               style: oText(12.5, c: OC.inkSoft, w: FontWeight.w700))
         else
-          for (final t in totals)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Row(children: [
-                Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(color: t.shield.color, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 10),
-                Text(t.shield.name, style: oText(13.5, w: FontWeight.w800)),
-                const SizedBox(width: 8),
-                if (t.live)
-                  const _LiveTag()
-                else if (t.when.isNotEmpty)
-                  Flexible(
-                    child: Text(t.when.join(', '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: oText(11.5, c: OC.muted, w: FontWeight.w700)),
-                  ),
-                const Spacer(),
-                Text(fmtMin(t.minutes.floor()), style: oText(13.5, w: FontWeight.w900)),
-              ]),
-            ),
+          ..._rows(totals),
+      ]),
+    );
+  }
+
+  // Biggest shield first; with three or more, the rest fold into one row.
+  // Keep in step with ProtectedCard in ios/Runner/OruvHome.swift.
+  List<Widget> _rows(List<ShieldTotal> totals) {
+    final ranked = [...totals]..sort((a, b) => b.minutes.compareTo(a.minutes));
+    final rest = ranked.skip(1).toList();
+    final restMin = rest.fold<double>(0, (a, t) => a + t.minutes);
+    return [
+      _TotalRow(t: ranked.first, note: rest.isEmpty ? null : 'Most protected'),
+      if (rest.length == 1) _TotalRow(t: rest.first),
+      if (rest.length > 1) ...[
+        Container(height: 1, color: const Color(0xFFDCE9FB), margin: const EdgeInsets.only(top: 10)),
+        Pressable(
+          scale: 0.98,
+          onTap: () => setState(() => _showRest = !_showRest),
+          child: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Row(children: [
+              SizedBox(
+                width: 12.0 + 8 * (rest.take(3).length - 1),
+                height: 12,
+                child: Stack(children: [
+                  for (var i = 0; i < rest.take(3).length; i++)
+                    Positioned(
+                      left: 8.0 * i,
+                      child: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: rest[i].shield.color,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0xFFEEF5FF), width: 1.5),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+              const SizedBox(width: 10),
+              Text('${rest.length} more shields', style: oText(13.5, w: FontWeight.w800)),
+              if (rest.any((t) => t.live)) ...[const SizedBox(width: 8), const _LiveTag()],
+              const Spacer(),
+              Text(fmtMin(restMin.floor()), style: oText(13.5, w: FontWeight.w900)),
+              const SizedBox(width: 6),
+              AnimatedRotation(
+                turns: _showRest ? 0.5 : 0,
+                duration: const Duration(milliseconds: 250),
+                child: const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: OC.muted),
+              ),
+            ]),
+          ),
+        ),
+        if (_showRest) for (final t in rest) _TotalRow(t: t),
+      ],
+    ];
+  }
+}
+
+/// One shield in the Protected today card, with when it ran underneath.
+class _TotalRow extends StatelessWidget {
+  const _TotalRow({required this.t, this.note});
+  final ShieldTotal t;
+  final String? note;
+
+  String get _times => switch (t.when.length) {
+        0 => '',
+        1 => t.when.first,
+        _ => '${t.when.length} times · latest ${t.when.first}',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = [?note, if (_times.isNotEmpty) _times].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(children: [
+        Container(width: 12, height: 12, decoration: BoxDecoration(color: t.shield.color, shape: BoxShape.circle)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Flexible(
+                child: Text(t.shield.name,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: oText(13.5, w: FontWeight.w800)),
+              ),
+              if (t.live) ...[const SizedBox(width: 8), const _LiveTag()],
+            ]),
+            if (sub.isNotEmpty)
+              Text(sub,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: oText(11.5, c: OC.muted, w: FontWeight.w700)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Text(fmtMin(t.minutes.floor()), style: oText(13.5, w: FontWeight.w900)),
       ]),
     );
   }

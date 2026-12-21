@@ -221,6 +221,7 @@ final class OruvShieldEngine: NSObject {
       let on = args["on"] as? Bool ?? false
       if on, args["restart"] as? Bool == false, OruvCore.nudgeOn,
          DeviceActivityCenter().activities.contains(OruvCore.nudgeActivity) {
+        OruvCore.ensureNudgeMonitor()
         result(true)
         return
       }

@@ -71,6 +71,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
   /// they lock until midnight and the day counts as missed.
   override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
     super.eventDidReachThreshold(event, activity: activity)
+    OruvCore.log("ext event \(event.rawValue) on \(activity.rawValue)")
     if activity == OruvCore.nudgeActivity {
       if let m = OruvCore.nudgeMinutes(event) { OruvCore.nudgeReached(minutes: m) }
       return

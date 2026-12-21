@@ -615,9 +615,15 @@ enum OruvCore {
   static let nudgeActivity = DeviceActivityName("oruv.v2.nudge")
   /// Selection of the apps and categories (social, games) to watch.
   static let nudgeSelection = "nudge"
-  static let nudgeStep = 5
+  /// For testing only: alerts at 5, 7, 9, 11, then every 2 minutes, with
+  /// an event every minute. Keep false in builds that ship.
+  static let nudgeTestLevels = false
+  static let nudgeStep = nudgeTestLevels ? 1 : 5
   /// Events stop after this much use in a day.
-  static let nudgeMaxMinutes = 360
+  static let nudgeMaxMinutes = nudgeTestLevels ? 60 : 120
+  /// Bump when the events change, so phones re-register the monitor.
+  static let nudgeVersion = 4
+  static let nudgeVersionKey = "oruv.v2.nudge.ver"
   /// Extra wall-clock time allowed between two events before the stretch
   /// counts as broken (switching apps briefly, a quick reply).
   static let nudgeGrace: TimeInterval = 4 * 60
@@ -665,7 +671,8 @@ enum OruvCore {
       repeats: true)
     do {
       try center.startMonitoring(nudgeActivity, during: schedule, events: events)
-      log("nudge monitor set (\(events.count) events)")
+      defaults?.set(nudgeVersion, forKey: nudgeVersionKey)
+      log("nudge monitor set (\(events.count) events; \(sel.applicationTokens.count) apps, \(sel.categoryTokens.count) categories, \(sel.webDomainTokens.count) sites)")
       return true
     } catch {
       log("nudge monitor failed: \(error)")
@@ -676,18 +683,15 @@ enum OruvCore {
   /// Registers the monitor if it should run but iOS doesn't list it.
   static func ensureNudgeMonitor() {
     guard nudgeOn else { return }
-    if !DeviceActivityCenter().activities.contains(nudgeActivity) { syncNudgeMonitor() }
+    let current = defaults?.integer(forKey: nudgeVersionKey) == nudgeVersion
+    if !current || !DeviceActivityCenter().activities.contains(nudgeActivity) { syncNudgeMonitor() }
   }
 
-  /// The minute marks that get a notification: 30, 45, 55, 65, then every 5.
+  /// The minute marks that get a notification: 30, then every 15
+  /// (test build: 5, 7, 9, 11, then every 2).
   static func nextNudgeLevel(after level: Int) -> Int {
-    switch level {
-    case ..<30: return 30
-    case ..<45: return 45
-    case ..<55: return 55
-    case ..<65: return 65
-    default: return level + 5
-    }
+    if nudgeTestLevels { return level < 5 ? 5 : level + 2 }
+    return level < 30 ? 30 : level + 15
   }
 
   private struct NudgeState: Codable {
@@ -759,7 +763,7 @@ enum OruvCore {
     let body: String
     switch minutes {
     case ..<45: body = "Nonstop since \(t). Is this still what you want to be doing?"
-    case ..<55: body = "Since \(t), without a break. A short walk beats the next post."
+    case ..<60: body = "Since \(t), without a break. A short walk beats the next post."
     case ..<75: body = "Still going since \(t). Put the phone down for a few minutes."
     default: body = "You’ve been at it since \(t). Oru’s asking you to stop here."
     }
