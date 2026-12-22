@@ -50,6 +50,15 @@ class OruvRepo {
 
   // ---------------------------------------------------------------- shields
 
+  /// Turns the old app's focus schedules into shields, once per user (see
+  /// supabase/migrations/20261221000000_convert_legacy_schedules.sql).
+  /// Returns how many it made.
+  Future<int> importLegacySchedules() async {
+    if (userId == null) return 0;
+    final v = await _db.rpc('import_legacy_schedules');
+    return (v as num?)?.toInt() ?? 0;
+  }
+
   Future<List<Map<String, dynamic>>> shields() async {
     final id = userId;
     if (id == null) return const [];

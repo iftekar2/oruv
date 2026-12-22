@@ -104,6 +104,19 @@ final class OruvShieldEngine: NSObject {
       let title = args["title"] as? String ?? "Apps to block"
       presentPicker(shieldId: id, title: title, keepExisting: keepExisting, result: result)
 
+    case "importLegacySelection":
+      // Once per phone: the old app's one Screen Time selection becomes the
+      // apps of the shields converted from its schedules (and of the Quick
+      // shield, if that has none). Returns the shields it filled.
+      let ids = args["shieldIds"] as? [String] ?? []
+      var out: [String: Any] = [:]
+      for (id, sel) in Self.importLegacySelection(into: ids) { out[id] = Self.summary(sel) }
+      if !out.isEmpty {
+        OruvCore.syncScheduleMonitors()
+        OruvCore.reconcile()
+      }
+      result(out)
+
     case "copySelection":
       if let from = args["from"] as? String, let to = args["to"] as? String {
         OruvCore.saveSelection(to, OruvCore.loadSelection(from))
@@ -315,6 +328,48 @@ final class OruvShieldEngine: NSObject {
       startMinute: m["startMinute"] as? Int,
       endMinute: m["endMinute"] as? Int,
       days: m["days"] as? [Int] ?? [1, 2, 3, 4, 5, 6, 7])
+  }
+
+  private static let legacyImportedKey = "oruv.v2.legacySelectionImported"
+
+  /// The old app (ScreenTimeManager in AppDelegate.swift) kept its picks in
+  /// the app group's root, not in OruvCore's v2 folder.
+  private static func legacySelection() -> FamilyActivitySelection? {
+    var data: Data?
+    if let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: OruvCore.appGroupId) {
+      let url = base.appendingPathComponent("family_activity_selection.plist")
+      NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: .withoutChanges, error: nil) {
+        data = try? Data(contentsOf: $0)
+      }
+    }
+    data = data
+      ?? OruvCore.defaults?.data(forKey: "oruv_family_activity_selection")
+      ?? UserDefaults.standard.data(forKey: "oruv_family_activity_selection")
+    guard let data, let sel = try? PropertyListDecoder().decode(FamilyActivitySelection.self, from: data),
+          !(sel.applicationTokens.isEmpty && sel.categoryTokens.isEmpty && sel.webDomainTokens.isEmpty)
+    else { return nil }
+    return sel
+  }
+
+  /// Copies the old app's selection into each of `ids` that has nothing
+  /// picked yet. Runs once per phone; later calls do nothing.
+  static func importLegacySelection(into ids: [String]) -> [String: FamilyActivitySelection] {
+    guard let d = OruvCore.defaults, !d.bool(forKey: legacyImportedKey) else { return [:] }
+    d.set(true, forKey: legacyImportedKey)
+    guard let legacy = legacySelection() else {
+      OruvCore.log("legacy import: no old selection")
+      return [:]
+    }
+    var filled: [String: FamilyActivitySelection] = [:]
+    for id in ids {
+      let cur = OruvCore.loadSelection(id)
+      guard cur.applicationTokens.isEmpty && cur.categoryTokens.isEmpty && cur.webDomainTokens.isEmpty
+      else { continue }
+      OruvCore.saveSelection(id, legacy)
+      filled[id] = legacy
+    }
+    OruvCore.log("legacy import: filled \(filled.count) of \(ids.count) shields")
+    return filled
   }
 
   static func summary(_ sel: FamilyActivitySelection) -> [String: Any] {

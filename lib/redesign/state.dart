@@ -1242,6 +1242,26 @@ class OruvState extends ChangeNotifier {
     }
   }
 
+  /// Shields converted from the old app's schedules get the apps the old
+  /// app blocked (it kept one selection on the phone for all of them), and
+  /// so does the Quick shield if it has none. Once per phone.
+  Future<void> _adoptLegacyApps(Set<String> legacyIds) async {
+    if (!live || legacyIds.isEmpty) return;
+    try {
+      final filled = await _engine.importLegacySelection([...legacyIds, quick.id]);
+      for (final sh in [quick, ...shields]) {
+        final sel = filled[sh.id];
+        if (sel == null) continue;
+        sh.apps = BlockApp.fromSelection(sel);
+        sh.domains = sel.domains;
+        _repo.bg('legacy apps', () => _repo.upsertShield(sh.toRow()));
+      }
+      if (filled.isNotEmpty) await ensureDoomscrollAlerts();
+    } catch (e) {
+      debugPrint('adopting old apps failed: $e');
+    }
+  }
+
   /// After sign-up, the apps picked in onboarding become the Quick shield's.
   Future<void> adoptOnboardingApps() async {
     if (!live || onboardingApps.isEmpty) return;
@@ -1711,6 +1731,14 @@ class OruvState extends ChangeNotifier {
       final profile = await _repo.profile();
       if (profile != null) _applyProfile(profile);
 
+      // Users of the old app: their schedules become shields (once).
+      try {
+        final made = await _repo.importLegacySchedules();
+        if (made > 0) debugPrint('converted $made old schedules');
+      } catch (e) {
+        debugPrint('importLegacySchedules failed: $e');
+      }
+
       final rows = await _repo.shields();
       final quickRow = rows.where((r) => r['kind'] == 'quick').firstOrNull;
       if (quickRow != null) {
@@ -1730,6 +1758,10 @@ class OruvState extends ChangeNotifier {
       }
 
       screenTimeAllowed = await _engine.authorized();
+      await _adoptLegacyApps({
+        for (final r in rows)
+          if (r['legacy_schedule_id'] != null && r['kind'] != 'quick') r['id'] as String,
+      });
       await _pushShields();
       await _restoreSession();
 

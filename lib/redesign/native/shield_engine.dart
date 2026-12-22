@@ -183,6 +183,13 @@ class ShieldEngine {
   Future<SelectionSummary> copySelection(String from, String to) async =>
       SelectionSummary.from(await _call<Map>('copySelection', {'from': from, 'to': to}));
 
+  /// Once per phone: copies the old app's Screen Time picks into each of
+  /// [shieldIds] that has none. Returns the ones it filled.
+  Future<Map<String, SelectionSummary>> importLegacySelection(List<String> shieldIds) async {
+    final raw = await _call<Map>('importLegacySelection', {'shieldIds': shieldIds}) ?? const {};
+    return {for (final e in raw.entries) '${e.key}': SelectionSummary.from(e.value)};
+  }
+
   Future<void> deleteShield(String id) => _call('deleteShield', {'shieldId': id});
 
   Future<NativeRuntime> startSession({
