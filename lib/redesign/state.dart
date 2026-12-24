@@ -695,6 +695,15 @@ class OruvState extends ChangeNotifier {
   /// How many apps and categories the alerts watch.
   int doomscrollApps = 0;
 
+  /// How many apps and categories the Doomscroll Detox counts. Kept on the
+  /// phone only, so a challenge restored from the server can come back
+  /// without them.
+  int detoxApps = 0;
+
+  /// The detox is running but has no apps, so nothing is being counted.
+  bool get detoxNeedsApps =>
+      live && detoxApps == 0 && challenges.any((c) => c.id == 'detox' && c.started && !c.finished);
+
   void setSetting(VoidCallback change) {
     final allowBefore = allowOneMinute;
     final remindBefore = challengeReminders;
@@ -1306,7 +1315,13 @@ class OruvState extends ChangeNotifier {
   List<Challenge> get runningChallenges => [for (final c in challenges) if (c.started && !c.finished) c];
 
   /// How the running day is going, for the detail page.
-  ChallengeToday challengeToday(Challenge c) => c.today(challengeShield(c), now(), running: session);
+  ChallengeToday challengeToday(Challenge c) {
+    if (c.id == 'detox' && detoxNeedsApps) {
+      return const ChallengeToday(
+          DayState.slipped, 'No social apps picked, so Oru can’t count your time. Pick them to start counting.');
+    }
+    return c.today(challengeShield(c), now(), running: session);
+  }
 
   void startChallenge(Challenge c) {
     c.started = true;
@@ -1386,8 +1401,10 @@ class OruvState extends ChangeNotifier {
     for (final c in runningChallenges) {
       final sh = challengeShield(c);
       while (!c.finished) {
-        final r = c.judge(c.days.length + 1, sh, n);
+        var r = c.judge(c.days.length + 1, sh, n);
         if (r == null) break;
+        // With no apps picked nothing was counted, so the day can't be won.
+        if (c.id == 'detox' && detoxNeedsApps) r = false;
         _recordDay(c, r);
         changed = true;
       }
@@ -1469,9 +1486,13 @@ class OruvState extends ChangeNotifier {
   static const detoxSelectionId = 'challenge_detox';
 
   /// Asks for the detox's social apps on the phone. False if none picked.
+  /// While the detox runs, the monitor restarts with the new picks.
   Future<bool> pickDetoxApps() async {
     if (!live) return true;
     final sel = await _engine.pickApps(detoxSelectionId, title: 'Your social apps', keepExisting: true);
+    if (sel != null) detoxApps = sel.total;
+    notifyListeners();
+    if (sel != null && runningChallenges.any((c) => c.id == 'detox')) await _syncChallengesNative();
     return sel != null && sel.total > 0;
   }
 
@@ -1669,6 +1690,7 @@ class OruvState extends ChangeNotifier {
     challengeReminders = true;
     doomscrollAlerts = true;
     doomscrollApps = 0;
+    detoxApps = 0;
     blockLogs.clear();
     quick = _quickShield();
     shields = _defaultShields();
@@ -1777,6 +1799,7 @@ class OruvState extends ChangeNotifier {
       challengeReminders = prefs.getBool(_remindersKey) ?? true;
       doomscrollAlerts = prefs.getBool(_nudgeKey) ?? true;
       doomscrollApps = (await _engine.selection(nudgeSelectionId)).total;
+      detoxApps = (await _engine.selection(detoxSelectionId)).total;
       await ensureDoomscrollAlerts();
       for (final c in challenges) {
         c.started = false;

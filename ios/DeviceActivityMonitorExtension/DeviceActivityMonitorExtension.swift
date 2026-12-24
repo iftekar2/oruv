@@ -81,7 +81,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     let now = Date()
     let key = OruvCore.dayKey(now)
     logger.info("[Oruv] detox \(event.rawValue, privacy: .public)")
-    if event == OruvCore.detoxWarn {
+    if event == OruvCore.detoxWarn, !OruvCore.detoxLockedToday(now), OruvCore.takeDetoxWarning(now) {
       OruvCore.notify(id: "oruv.chx.warn.\(key)", title: c.title,
                       body: "5 minutes of social left today. Make them count.")
     } else if event == OruvCore.detoxLimit, !OruvCore.detoxLockedToday(now) {

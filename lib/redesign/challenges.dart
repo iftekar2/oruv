@@ -58,7 +58,8 @@ class ChallengeCard extends StatelessWidget {
                       color: Colors.white.withValues(alpha: 0.25),
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: Text('Active', style: oText(10.5, c: Colors.white, w: FontWeight.w900)),
+                    child: Text(c.id == 'detox' && OruvState.i.detoxNeedsApps ? 'Pick your apps' : 'Active',
+                        style: oText(10.5, c: Colors.white, w: FontWeight.w900)),
                   ),
                 ],
               ]),
@@ -327,6 +328,10 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
                       ]),
                     ),
                   ],
+                  if (c.id == 'detox' && c.started && !c.finished) ...[
+                    const SizedBox(height: 22),
+                    _detoxApps(),
+                  ],
                   const SizedBox(height: 26),
                   _sectionTitle('Why it helps'),
                   const SizedBox(height: 8),
@@ -382,6 +387,55 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
         if (_confetti > 0)
           Positioned.fill(child: IgnorePointer(child: Confetti(key: ValueKey(_confetti), count: 90))),
       ]),
+    );
+  }
+
+  /// The apps the detox counts, with a way to pick or change them.
+  Widget _detoxApps() {
+    final missing = s.detoxNeedsApps;
+    final n = s.detoxApps;
+    return Pressable(
+      onTap: () async {
+        HapticFeedback.selectionClick();
+        await s.pickDetoxApps();
+      },
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: missing ? c.color : const Color(0xFFE3E9F1), width: 1.5),
+        ),
+        child: Row(children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(color: c.color, borderRadius: BorderRadius.circular(11)),
+            child: const Icon(Icons.timer_rounded, size: 18, color: Colors.white),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Your social apps', style: oText(13.5, w: FontWeight.w900)),
+              Text(
+                  missing
+                      ? 'None picked, so nothing is being counted'
+                      : s.live
+                          ? '$n picked · 30 minutes a day in total'
+                          : '30 minutes a day in total',
+                  style: oText(11.5, c: missing ? OC.ink : OC.muted, w: FontWeight.w700)),
+            ]),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: missing ? c.color : OC.field,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(missing ? 'Pick' : 'Change',
+                style: oText(11, c: missing ? Colors.white : OC.ink, w: FontWeight.w900)),
+          ),
+        ]),
+      ),
     );
   }
 

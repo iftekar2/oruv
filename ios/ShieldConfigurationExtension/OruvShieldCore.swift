@@ -14,6 +14,7 @@
 //   scheduled windows starting and ending) to events.json. The app uploads
 //   and then drains them.
 
+import CryptoKit
 import DeviceActivity
 import FamilyControls
 import Foundation
@@ -319,19 +320,65 @@ enum OruvCore {
     return activeShields(at: now).isEmpty
   }
 
+  /// What the registered detox monitor was built from. Bump the version
+  /// when the events change, so phones register it again.
+  private static let detoxMonitorVersion = 2
+  private static let detoxSigKey = "oruv.v2.detoxMonitor.sig"
+  private static func detoxWarnKey(_ d: Date) -> String { "oruv.v2.detoxWarned." + dayKey(d) }
+
+  /// Whether today's 25-minute warning still has to go out (once a day).
+  static func takeDetoxWarning(_ now: Date = Date()) -> Bool {
+    guard defaults?.bool(forKey: detoxWarnKey(now)) != true else { return false }
+    defaults?.set(true, forKey: detoxWarnKey(now))
+    return true
+  }
+
   /// One daily monitor for the detox, warning at 25 minutes and locking at 30.
+  ///
+  /// iOS counts a monitor's usage from the moment it is registered, so
+  /// registering again sets the day's count back to zero. The app calls this
+  /// on every open, so it only registers when the challenge, its apps or the
+  /// events changed, or when iOS has dropped the monitor.
   static func syncChallengeMonitors() {
     let center = DeviceActivityCenter()
+    let name = DeviceActivityName(challengePrefix + detoxId)
     let ours = center.activities.filter { $0.rawValue.hasPrefix(challengePrefix) }
-    center.stopMonitoring(ours)
-    guard loadChallenges().contains(where: { $0.id == detoxId }) else {
+    func stopAll() {
+      center.stopMonitoring(ours)
+      defaults?.removeObject(forKey: detoxSigKey)
       unlockDetox()
+    }
+    guard let c = loadChallenges().first(where: { $0.id == detoxId }) else { return stopAll() }
+    let sel = loadSelection(detoxSelection)
+    guard !(sel.applicationTokens.isEmpty && sel.categoryTokens.isEmpty && sel.webDomainTokens.isEmpty),
+          let file = read(selectionFile(detoxSelection))
+    else { return stopAll() }
+
+    var h = SHA256()
+    h.update(data: file)
+    h.update(data: Data("|\(detoxMonitorVersion)|\(c.startedOn.timeIntervalSince1970)".utf8))
+    let sig = h.finalize().map { String(format: "%02x", $0) }.joined()
+
+    if center.activities.contains(name), defaults?.string(forKey: detoxSigKey) == sig {
+      if detoxLockedToday() { lockDetox() } else { unlockDetox() }
       return
     }
-    let sel = loadSelection(detoxSelection)
-    guard !(sel.applicationTokens.isEmpty && sel.categoryTokens.isEmpty && sel.webDomainTokens.isEmpty) else { return }
+
+    center.stopMonitoring(ours)
+    // Count today's earlier use too, so registering again mid-day doesn't
+    // forgive it. Not on the day the user joined: use before joining
+    // shouldn't count against Day 1.
+    let past = c.startedOn < Calendar.current.startOfDay(for: Date())
     func event(_ minutes: Int) -> DeviceActivityEvent {
-      DeviceActivityEvent(
+      if #available(iOS 17.4, *) {
+        return DeviceActivityEvent(
+          applications: sel.applicationTokens,
+          categories: sel.categoryTokens,
+          webDomains: sel.webDomainTokens,
+          threshold: DateComponents(minute: minutes),
+          includesPastActivity: past)
+      }
+      return DeviceActivityEvent(
         applications: sel.applicationTokens,
         categories: sel.categoryTokens,
         webDomains: sel.webDomainTokens,
@@ -341,9 +388,14 @@ enum OruvCore {
       intervalStart: DateComponents(hour: 0, minute: 0),
       intervalEnd: DateComponents(hour: 23, minute: 59),
       repeats: true)
-    try? center.startMonitoring(
-      DeviceActivityName(challengePrefix + detoxId), during: schedule,
-      events: [detoxWarn: event(25), detoxLimit: event(30)])
+    do {
+      try center.startMonitoring(name, during: schedule, events: [detoxWarn: event(25), detoxLimit: event(30)])
+      defaults?.set(sig, forKey: detoxSigKey)
+      log("detox monitor set (past: \(past); \(sel.applicationTokens.count) apps, \(sel.categoryTokens.count) categories)")
+    } catch {
+      defaults?.removeObject(forKey: detoxSigKey)
+      log("detox monitor failed: \(error)")
+    }
     if detoxLockedToday() { lockDetox() } else { unlockDetox() }
   }
 
