@@ -695,14 +695,16 @@ class OruvState extends ChangeNotifier {
   /// How many apps and categories the alerts watch.
   int doomscrollApps = 0;
 
-  /// How many apps and categories the Doomscroll Detox counts. Kept on the
-  /// phone only, so a challenge restored from the server can come back
-  /// without them.
-  int detoxApps = 0;
+  /// How many apps and categories each app-counting challenge (Mornings,
+  /// the detox) counts. Kept on the phone only, so a challenge restored from
+  /// the server can come back without them.
+  final Map<String, int> challengeApps = {};
 
-  /// The detox is running but has no apps, so nothing is being counted.
-  bool get detoxNeedsApps =>
-      live && detoxApps == 0 && challenges.any((c) => c.id == 'detox' && c.started && !c.finished);
+  /// The native selection a challenge counts, if it counts apps.
+  static String? appsSelectionFor(Challenge c) => c.countsApps ? 'challenge_${c.id}' : null;
+
+  /// [c] is running but has no apps, so nothing is being counted.
+  bool needsApps(Challenge c) => live && c.countsApps && c.started && !c.finished && (challengeApps[c.id] ?? 0) == 0;
 
   void setSetting(VoidCallback change) {
     final allowBefore = allowOneMinute;
@@ -1316,9 +1318,9 @@ class OruvState extends ChangeNotifier {
 
   /// How the running day is going, for the detail page.
   ChallengeToday challengeToday(Challenge c) {
-    if (c.id == 'detox' && detoxNeedsApps) {
+    if (needsApps(c)) {
       return const ChallengeToday(
-          DayState.slipped, 'No social apps picked, so Oru can’t count your time. Pick them to start counting.');
+          DayState.slipped, 'No apps picked, so Oru can’t count your time. Pick them to start counting.');
     }
     return c.today(challengeShield(c), now(), running: session);
   }
@@ -1404,7 +1406,7 @@ class OruvState extends ChangeNotifier {
         var r = c.judge(c.days.length + 1, sh, n);
         if (r == null) break;
         // With no apps picked nothing was counted, so the day can't be won.
-        if (c.id == 'detox' && detoxNeedsApps) r = false;
+        if (needsApps(c)) r = false;
         _recordDay(c, r);
         changed = true;
       }
@@ -1482,17 +1484,17 @@ class OruvState extends ChangeNotifier {
     }
   }
 
-  /// Native selection for the Doomscroll Detox's social apps.
-  static const detoxSelectionId = 'challenge_detox';
-
-  /// Asks for the detox's social apps on the phone. False if none picked.
-  /// While the detox runs, the monitor restarts with the new picks.
-  Future<bool> pickDetoxApps() async {
-    if (!live) return true;
-    final sel = await _engine.pickApps(detoxSelectionId, title: 'Your social apps', keepExisting: true);
-    if (sel != null) detoxApps = sel.total;
+  /// Asks for the apps [c] counts. False if none picked. While [c] runs,
+  /// its monitor restarts with the new picks.
+  Future<bool> pickChallengeApps(Challenge c) async {
+    final id = appsSelectionFor(c);
+    if (!live || id == null) return true;
+    final all = c.id == 'mornings';
+    final sel = await _engine.pickApps(id,
+        title: all ? 'Choose All Apps' : 'Your social apps', wantsAll: all, accent: c.color.toARGB32());
+    if (sel != null) challengeApps[c.id] = sel.total;
     notifyListeners();
-    if (sel != null && runningChallenges.any((c) => c.id == 'detox')) await _syncChallengesNative();
+    if (sel != null && c.started && !c.finished) await _syncChallengesNative();
     return sel != null && sel.total > 0;
   }
 
@@ -1578,14 +1580,13 @@ class OruvState extends ChangeNotifier {
           color: challengeColors[0],
           pose: MascotPose.coffee,
           face: MascotFace.happy,
-          shieldId: 'morning',
-          rule: 'Your Morning breather stays on until 9 AM and you don’t open a blocked app.',
+          rule: 'You spend less than 5 minutes on your phone between 7 and 9 AM.',
           why: 'Checking your phone first thing hands your attention to other people’s '
               'priorities. A calm first hour makes the rest of the day easier to steer.',
           steps: const [
-            (Icons.wb_sunny_rounded, 'We switch on your Morning breather (7 – 9 AM).'),
-            (Icons.lock_rounded, 'Your social apps stay locked until 9 AM.'),
-            (Icons.check_circle_rounded, 'Make it to 9 without peeking and the day counts.'),
+            (Icons.apps_rounded, 'Pick All Apps & Categories, so every app counts.'),
+            (Icons.notifications_active_rounded, 'Oru warns you at 3 minutes between 7 and 9 AM.'),
+            (Icons.check_circle_rounded, 'Stay under 5 minutes until 9 and the day counts.'),
           ],
         ),
         Challenge(
@@ -1690,7 +1691,7 @@ class OruvState extends ChangeNotifier {
     challengeReminders = true;
     doomscrollAlerts = true;
     doomscrollApps = 0;
-    detoxApps = 0;
+    challengeApps.clear();
     blockLogs.clear();
     quick = _quickShield();
     shields = _defaultShields();
@@ -1799,7 +1800,10 @@ class OruvState extends ChangeNotifier {
       challengeReminders = prefs.getBool(_remindersKey) ?? true;
       doomscrollAlerts = prefs.getBool(_nudgeKey) ?? true;
       doomscrollApps = (await _engine.selection(nudgeSelectionId)).total;
-      detoxApps = (await _engine.selection(detoxSelectionId)).total;
+      for (final c in challenges) {
+        final sel = appsSelectionFor(c);
+        if (sel != null) challengeApps[c.id] = (await _engine.selection(sel)).total;
+      }
       await ensureDoomscrollAlerts();
       for (final c in challenges) {
         c.started = false;
@@ -1931,7 +1935,7 @@ class OruvState extends ChangeNotifier {
       switch (e.type) {
         case 'urge':
           if (e.outcome == 'opened_one_minute') {
-            _markChallenges({'mornings', 'lights'}, ChallengeMark('pass', e.at));
+            _markChallenges({'lights'}, ChallengeMark('pass', e.at));
           }
           urges.add({
             'device_event_id': e.id,

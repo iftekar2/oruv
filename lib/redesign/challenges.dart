@@ -58,7 +58,7 @@ class ChallengeCard extends StatelessWidget {
                       color: Colors.white.withValues(alpha: 0.25),
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: Text(c.id == 'detox' && OruvState.i.detoxNeedsApps ? 'Pick your apps' : 'Active',
+                    child: Text(OruvState.i.needsApps(c) ? 'Pick your apps' : 'Active',
                         style: oText(10.5, c: Colors.white, w: FontWeight.w900)),
                   ),
                 ],
@@ -150,8 +150,8 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
   Challenge get c => widget.c;
 
   Future<void> _start() async {
-    // The detox caps the user's own social apps; ask which ones.
-    if (c.id == 'detox' && !await s.pickDetoxApps()) return;
+    // Mornings and the detox count time in apps the user picks; ask which.
+    if (c.countsApps && !await s.pickChallengeApps(c)) return;
     if (!mounted) return;
     final id = c.shieldId;
     if (id != null) {
@@ -328,9 +328,9 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
                       ]),
                     ),
                   ],
-                  if (c.id == 'detox' && c.started && !c.finished) ...[
+                  if (c.countsApps && c.started && !c.finished) ...[
                     const SizedBox(height: 22),
-                    _detoxApps(),
+                    _countedApps(),
                   ],
                   const SizedBox(height: 26),
                   _sectionTitle('Why it helps'),
@@ -390,14 +390,15 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
     );
   }
 
-  /// The apps the detox counts, with a way to pick or change them.
-  Widget _detoxApps() {
-    final missing = s.detoxNeedsApps;
-    final n = s.detoxApps;
+  /// The apps Mornings or the detox counts, with a way to pick or change them.
+  Widget _countedApps() {
+    final missing = s.needsApps(c);
+    final n = s.challengeApps[c.id] ?? 0;
+    final limit = c.id == 'mornings' ? 'under 5 minutes from 7 to 9 AM' : '30 minutes a day in total';
     return Pressable(
       onTap: () async {
         HapticFeedback.selectionClick();
-        await s.pickDetoxApps();
+        await s.pickChallengeApps(c);
       },
       child: Container(
         padding: const EdgeInsets.all(12),
@@ -415,13 +416,14 @@ class _ChallengeDetailPageState extends State<ChallengeDetailPage> {
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Your social apps', style: oText(13.5, w: FontWeight.w900)),
+              Text(c.id == 'mornings' ? 'Apps that count' : 'Your social apps',
+                  style: oText(13.5, w: FontWeight.w900)),
               Text(
                   missing
                       ? 'None picked, so nothing is being counted'
                       : s.live
-                          ? '$n picked · 30 minutes a day in total'
-                          : '30 minutes a day in total',
+                          ? '$n picked · $limit'
+                          : limit[0].toUpperCase() + limit.substring(1),
                   style: oText(11.5, c: missing ? OC.ink : OC.muted, w: FontWeight.w700)),
             ]),
           ),

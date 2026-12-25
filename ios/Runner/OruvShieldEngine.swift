@@ -102,7 +102,11 @@ final class OruvShieldEngine: NSObject {
       let id = args["shieldId"] as? String ?? ""
       let keepExisting = args["keepExisting"] as? Bool ?? false
       let title = args["title"] as? String ?? "Apps to block"
-      presentPicker(shieldId: id, title: title, keepExisting: keepExisting, result: result)
+      let style = PickerStyle(
+        note: args["note"] as? String,
+        wantsAll: args["wantsAll"] as? Bool ?? false,
+        accent: (args["accent"] as? NSNumber).map { Color(argb: $0.intValue) } ?? .accentColor)
+      presentPicker(shieldId: id, title: title, keepExisting: keepExisting, style: style, result: result)
 
     case "importLegacySelection":
       // Once per phone: the old app's one Screen Time selection becomes the
@@ -252,6 +256,7 @@ final class OruvShieldEngine: NSObject {
       OruvCore.remove("events.json")
       OruvCore.saveChallenges([])
       OruvCore.remove(OruvCore.selectionFile(OruvCore.detoxSelection))
+      OruvCore.remove(OruvCore.selectionFile(OruvCore.morningsSelection))
       OruvCore.nudgeOn = false
       OruvCore.remove(OruvCore.selectionFile(OruvCore.nudgeSelection))
       OruvCore.syncNudgeMonitor()
@@ -285,7 +290,8 @@ final class OruvShieldEngine: NSObject {
 
   // MARK: - Picker
 
-  private func presentPicker(shieldId: String, title: String, keepExisting: Bool, result: @escaping FlutterResult) {
+  private func presentPicker(shieldId: String, title: String, keepExisting: Bool, style: PickerStyle,
+                             result: @escaping FlutterResult) {
     guard var top = controller as UIViewController? else { result(nil); return }
     while let next = top.presentedViewController { top = next }
     let initial = OruvCore.loadSelection(shieldId)
@@ -306,7 +312,7 @@ final class OruvShieldEngine: NSObject {
       OruvCore.reconcile()
       result(Self.summary(sel))
     }
-    let view = PickerSheet(selection: initial, title: title, lockedNote: keepExisting, onDone: { finish($0) }, onCancel: { finish(nil) })
+    let view = PickerSheet(selection: initial, title: title, style: style, onDone: { finish($0) }, onCancel: { finish(nil) })
     let vc = UIHostingController(rootView: view)
     vc.modalPresentationStyle = .pageSheet
     vc.presentationController?.delegate = DismissWatcher.shared
@@ -419,35 +425,187 @@ private final class DismissWatcher: NSObject, UIAdaptivePresentationControllerDe
   }
 }
 
+/// What the picker sheet adds around Apple's list.
+struct PickerStyle {
+  /// A line above the list (a strict shield's "add, never remove").
+  var note: String?
+  /// Steer the user to All Apps & Categories: a callout pointing at it,
+  /// Apple's header line above it, and a check on Done.
+  var wantsAll = false
+  var accent: Color = .accentColor
+}
+
+/// Apple's picker (its list can't be styled or preset) inside Oruv's own
+/// frame: title, buttons, and whatever [PickerStyle] adds.
 @available(iOS 16.0, *)
 private struct PickerSheet: View {
   @State var selection: FamilyActivitySelection
   let title: String
-  let lockedNote: Bool
+  let style: PickerStyle
   let onDone: (FamilyActivitySelection) -> Void
   let onCancel: () -> Void
+  @State private var askAll = false
+
+  /// Apple has about a dozen categories, and All Apps & Categories selects
+  /// every one.
+  /// Ten or more is as good as all; fewer means only some apps count.
+  private var looksLikeAll: Bool { selection.categoryTokens.count >= 10 }
 
   var body: some View {
     NavigationView {
       VStack(spacing: 0) {
-        if lockedNote {
-          Text("Strict shield is on: you can add apps, but not remove them.")
+        if let note = style.note {
+          Text(note)
             .font(.footnote.weight(.semibold))
             .foregroundColor(.secondary)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
-        FamilyActivityPicker(selection: $selection)
+        if style.wantsAll { callout }
+        if style.wantsAll {
+          FamilyActivityPicker(headerText: "Start here, so every app counts", selection: $selection)
+        } else {
+          FamilyActivityPicker(selection: $selection)
+        }
       }
       .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { onDone(selection) }.fontWeight(.bold)
+          Button("Done") {
+            if style.wantsAll && !looksLikeAll { askAll = true } else { onDone(selection) }
+          }.fontWeight(.bold)
         }
       }
     }
+    .overlay { if askAll { allAppsDialog } }
+    .animation(.easeOut(duration: 0.2), value: askAll)
+  }
+
+  /// Shown when Done is tapped without All Apps & Categories. A system alert
+  /// can't hold a picture, so this is Oruv's own, with a copy of Apple's row
+  /// so the user knows what to look for.
+  private var allAppsDialog: some View {
+    ZStack {
+      Color.black.opacity(0.45).ignoresSafeArea()
+      VStack(alignment: .leading, spacing: 14) {
+        Text("Only these apps will count")
+          .font(.system(size: 20, weight: .bold))
+        Text("Time in any other app won’t count toward your morning. Tap this row at the top of the list so every app counts:")
+          .font(.system(size: 15))
+          .foregroundColor(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        AllAppsRow()
+        VStack(spacing: 10) {
+          Button { askAll = false } label: {
+            Text("Choose All Apps")
+              .font(.system(size: 17, weight: .semibold))
+              .foregroundColor(.white)
+              .frame(maxWidth: .infinity, minHeight: 50)
+              .background(Capsule().fill(style.accent))
+          }
+          Button { onDone(selection) } label: {
+            Text("Keep these")
+              .font(.system(size: 17, weight: .medium))
+              .foregroundColor(.primary)
+              .frame(maxWidth: .infinity, minHeight: 50)
+              .background(Capsule().fill(Color(.tertiarySystemFill)))
+          }
+        }
+        .padding(.top, 4)
+      }
+      .padding(22)
+      .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Color(.secondarySystemBackground)))
+      .padding(.horizontal, 28)
+      .transition(.scale(scale: 0.94).combined(with: .opacity))
+    }
+  }
+
+  /// A card pointing down at the first row of Apple's list.
+  private var callout: some View {
+    HStack(alignment: .center, spacing: 12) {
+      Image(systemName: "arrow.down.circle.fill")
+        .font(.system(size: 26, weight: .bold))
+        .foregroundColor(.white)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("Tap All Apps & Categories")
+          .font(.system(size: 16, weight: .heavy))
+          .foregroundColor(.white)
+        Text("It’s the first row below. One tap and every app counts.")
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundColor(.white.opacity(0.9))
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(14)
+    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(style.accent))
+    .padding(.horizontal, 16)
+    .padding(.top, 8)
+    .padding(.bottom, 4)
+  }
+}
+
+/// A copy of the All Apps & Categories row in Apple's picker: the empty
+/// selection circle, the icon and the label, at Apple's sizes.
+@available(iOS 16.0, *)
+private struct AllAppsRow: View {
+  var body: some View {
+    HStack(spacing: 14) {
+      Circle()
+        .strokeBorder(Color(.tertiaryLabel), lineWidth: 2)
+        .frame(width: 26, height: 26)
+      AllAppsIcon()
+        .frame(width: 28, height: 28)
+      Text("All Apps & Categories")
+        .font(.system(size: 17))
+        .foregroundColor(.primary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 13)
+    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color(.tertiarySystemBackground)))
+    .accessibilityElement(children: .combine)
+  }
+}
+
+/// Apple's All Apps & Categories icon, redrawn: a blue diamond over a pink
+/// and a yellow chevron. Apple doesn't offer it as a symbol, so it's traced
+/// from the picker on a 36-point grid.
+struct AllAppsIcon: View {
+  static let blue = Color(red: 0x4A / 255, green: 0xA3 / 255, blue: 0xE8 / 255)
+  static let pink = Color(red: 0xEE / 255, green: 0x5B / 255, blue: 0x8E / 255)
+  static let yellow = Color(red: 0xF9 / 255, green: 0xBC / 255, blue: 0x1E / 255)
+
+  var body: some View {
+    Canvas { ctx, size in
+      let u = min(size.width, size.height) / 36
+      let ox = (size.width - 36 * u) / 2, oy = (size.height - 36 * u) / 2
+      func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * u, y: oy + (y + 0.4) * u) }
+
+      var top = Path()
+      top.move(to: p(2.2, 7.4))
+      top.addLine(to: p(18, 1.6))
+      top.addLine(to: p(33.8, 7.4))
+      top.addLine(to: p(18, 13.2))
+      top.closeSubpath()
+      ctx.fill(top, with: .color(Self.blue))
+      ctx.stroke(top, with: .color(Self.blue), style: StrokeStyle(lineWidth: 4.2 * u, lineJoin: .round))
+
+      // Arms with the diamond's slope, joined by a curve that keeps it.
+      let k: CGFloat = 4.6 / 11.6
+      for (y, color) in [(CGFloat(17.9), Self.pink), (CGFloat(27.7), Self.yellow)] {
+        var v = Path()
+        v.move(to: p(2.4, y))
+        v.addLine(to: p(14, y + 4.6))
+        v.addCurve(to: p(22, y + 4.6), control1: p(16, y + 4.6 + 2 * k), control2: p(20, y + 4.6 + 2 * k))
+        v.addLine(to: p(33.6, y))
+        ctx.stroke(v, with: .color(color), style: StrokeStyle(lineWidth: 4.4 * u, lineCap: .round, lineJoin: .round))
+      }
+    }
+    .accessibilityHidden(true)
   }
 }
 

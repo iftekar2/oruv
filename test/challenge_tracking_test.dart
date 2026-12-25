@@ -70,17 +70,35 @@ void main() {
   });
 
   group('Phone-free Mornings', () {
-    final morning = _sh(7 * 60, 9 * 60, days: const [1, 2, 3, 4, 5]);
-
-    test('judged at 9', () {
+    test('judged at 9, with no shield', () {
       final c = _c('mornings', d);
-      expect(c.judge(1, morning, at(0, 8, 59)), isNull);
-      expect(c.judge(1, morning, at(0, 9)), isTrue);
+      expect(c.judge(1, null, at(0, 8, 59)), isNull);
+      expect(c.judge(1, null, at(0, 9)), isTrue);
     });
 
-    test('days the shield does not run are missed', () {
+    test('counts every day, weekends too', () {
       // Day 6 is Saturday.
-      expect(_c('mornings', d).judge(6, morning, at(6, 0)), isFalse);
+      expect(_c('mornings', d).judge(6, null, at(5, 9)), isTrue);
+    });
+
+    test('reaching 5 minutes between 7 and 9 misses that morning only', () {
+      final c = _c('mornings', d)..marks.add(ChallengeMark('limit', at(0, 8, 10)));
+      expect(c.judge(1, null, at(0, 9)), isFalse);
+      expect(c.judge(2, null, at(1, 9)), isTrue);
+      expect(c.today(null, at(0, 8, 30)).state, DayState.slipped);
+    });
+
+    test('opening a blocked app or a shield going off no longer matters', () {
+      final c = _c('mornings', d)
+        ..marks.addAll([ChallengeMark('pass', at(0, 7, 30)), ChallengeMark('off', at(0, 6))]);
+      expect(c.judge(1, null, at(0, 9)), isTrue);
+    });
+
+    test('the 9 AM win note goes away after a slip', () {
+      final c = _c('mornings', d)..marks.add(ChallengeMark('limit', at(0, 7, 40)));
+      final r = c.reminders(null, at(0, 7, 45));
+      expect(r.any((x) => x.$1.startsWith('oruv.ch.done.mornings.20261214')), isFalse);
+      expect(r.any((x) => x.$1.startsWith('oruv.ch.done.mornings.20261215')), isTrue);
     });
   });
 

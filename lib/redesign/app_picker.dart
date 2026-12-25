@@ -133,6 +133,7 @@ Future<List<BlockApp>?> showAppPicker(
       shieldId ?? OruvState.i.quick.id,
       title: title,
       keepExisting: locked.isNotEmpty,
+      note: locked.isEmpty ? null : (lockedNote ?? 'Strict shield is on: you can add apps, but not remove them.'),
     );
     return sel == null ? null : BlockApp.fromSelection(sel);
   }

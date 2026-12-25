@@ -2,6 +2,7 @@ import DeviceActivity
 import Foundation
 import ManagedSettings
 import os.log
+import UserNotifications
 
 private let logger = Logger(subsystem: "app.iftekarhossain.oruv", category: "DeviceActivityMonitor")
 
@@ -17,7 +18,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     OruvCore.log("ext woke start \(name)")
 
     // A new day for the detox: social apps open again.
-    if name.hasPrefix(OruvCore.challengePrefix) { OruvCore.unlockDetox() }
+    if name == OruvCore.challengePrefix + OruvCore.detoxId { OruvCore.unlockDetox() }
 
     // A tick's interval starts when it's registered: nothing to do.
     if name.hasPrefix(OruvCore.tickPrefix) { return }
@@ -47,7 +48,7 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
       later = max(later, target.addingTimeInterval(1))
     }
 
-    if name.hasPrefix(OruvCore.challengePrefix) { OruvCore.unlockDetox() }
+    if name == OruvCore.challengePrefix + OruvCore.detoxId { OruvCore.unlockDetox() }
 
     if activity == OruvCore.resumeActivity {
       var rt = OruvCore.loadRuntime()
@@ -69,6 +70,8 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
   /// OruvCore.nudgeReached).
   /// Doomscroll Detox: a heads-up at 25 minutes of social apps, and at 30
   /// they lock until midnight and the day counts as missed.
+  /// Phone-free Mornings: a heads-up at 3 minutes between 7 and 9 AM, and at
+  /// 5 the morning counts as missed (nothing locks).
   override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
     super.eventDidReachThreshold(event, activity: activity)
     OruvCore.log("ext event \(event.rawValue) on \(activity.rawValue)")
@@ -76,20 +79,39 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
       if let m = OruvCore.nudgeMinutes(event) { OruvCore.nudgeReached(minutes: m) }
       return
     }
-    guard activity.rawValue == OruvCore.challengePrefix + OruvCore.detoxId,
-          let c = OruvCore.loadChallenges().first(where: { $0.id == OruvCore.detoxId }) else { return }
+    guard activity.rawValue.hasPrefix(OruvCore.challengePrefix) else { return }
+    let id = String(activity.rawValue.dropFirst(OruvCore.challengePrefix.count))
+    guard let c = OruvCore.loadChallenges().first(where: { $0.id == id }) else { return }
     let now = Date()
     let key = OruvCore.dayKey(now)
-    logger.info("[Oruv] detox \(event.rawValue, privacy: .public)")
-    if event == OruvCore.detoxWarn, !OruvCore.detoxLockedToday(now), OruvCore.takeDetoxWarning(now) {
-      OruvCore.notify(id: "oruv.chx.warn.\(key)", title: c.title,
-                      body: "5 minutes of social left today. Make them count.")
-    } else if event == OruvCore.detoxLimit, !OruvCore.detoxLockedToday(now) {
-      OruvCore.lockDetox(at: now)
-      OruvCore.appendEvent(.init(
-        id: OruvCore.newId(), type: "challenge_limit", at: now, challengeId: OruvCore.detoxId))
-      OruvCore.notify(id: "oruv.chx.limit.\(key)", title: c.title,
-                      body: "That’s 30 minutes. Social apps rest until midnight.")
+    logger.info("[Oruv] \(id, privacy: .public) \(event.rawValue, privacy: .public)")
+
+    switch id {
+    case OruvCore.detoxId:
+      if event == OruvCore.usageWarn, !OruvCore.detoxLockedToday(now), OruvCore.takeOnce(id, "warn", now) {
+        OruvCore.notify(id: "oruv.chx.warn.\(key)", title: c.title,
+                        body: "5 minutes of social left today. Make them count.")
+      } else if event == OruvCore.usageLimit, !OruvCore.detoxLockedToday(now) {
+        OruvCore.lockDetox(at: now)
+        OruvCore.appendEvent(.init(
+          id: OruvCore.newId(), type: "challenge_limit", at: now, challengeId: id))
+        OruvCore.notify(id: "oruv.chx.limit.\(key)", title: c.title,
+                        body: "That’s 30 minutes. Social apps rest until midnight.")
+      }
+    case OruvCore.morningsId:
+      if event == OruvCore.usageWarn, OruvCore.takeOnce(id, "warn", now) {
+        OruvCore.notify(id: "oruv.chx.warn.\(id).\(key)", title: c.title,
+                        body: "That’s 3 minutes. Put the phone down to keep your morning.")
+      } else if event == OruvCore.usageLimit, OruvCore.takeOnce(id, "limit", now) {
+        OruvCore.appendEvent(.init(
+          id: OruvCore.newId(), type: "challenge_limit", at: now, challengeId: id))
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+          withIdentifiers: ["oruv.ch.done.\(id).\(key)"])
+        OruvCore.notify(id: "oruv.chx.limit.\(id).\(key)", title: c.title,
+                        body: "That’s 5 minutes, so this morning is missed. Tomorrow’s a fresh start.")
+      }
+    default:
+      break
     }
   }
 }

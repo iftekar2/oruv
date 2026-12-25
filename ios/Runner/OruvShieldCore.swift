@@ -32,8 +32,12 @@ enum OruvCore {
   static let detoxId = "detox"
   /// Selection and store for the Doomscroll Detox's social apps.
   static let detoxSelection = "challenge_detox"
-  static let detoxWarn = DeviceActivityEvent.Name("warn")
-  static let detoxLimit = DeviceActivityEvent.Name("limit")
+  static let morningsId = "mornings"
+  /// Selection for the apps Phone-free Mornings counts (ideally all).
+  static let morningsSelection = "challenge_mornings"
+  /// Events of the usage-counting challenge monitors (Mornings, the detox).
+  static let usageWarn = DeviceActivityEvent.Name("warn")
+  static let usageLimit = DeviceActivityEvent.Name("limit")
 
   // MARK: - Types
 
@@ -320,52 +324,65 @@ enum OruvCore {
     return activeShields(at: now).isEmpty
   }
 
-  /// What the registered detox monitor was built from. Bump the version
-  /// when the events change, so phones register it again.
-  private static let detoxMonitorVersion = 2
-  private static let detoxSigKey = "oruv.v2.detoxMonitor.sig"
-  private static func detoxWarnKey(_ d: Date) -> String { "oruv.v2.detoxWarned." + dayKey(d) }
+  /// Bump when the challenge monitors' events change, so phones register
+  /// them again.
+  private static let challengeMonitorVersion = 3
+  private static func monitorSigKey(_ id: String) -> String { "oruv.v2.challengeMonitor.sig." + id }
 
-  /// Whether today's 25-minute warning still has to go out (once a day).
-  static func takeDetoxWarning(_ now: Date = Date()) -> Bool {
-    guard defaults?.bool(forKey: detoxWarnKey(now)) != true else { return false }
-    defaults?.set(true, forKey: detoxWarnKey(now))
+  /// True the first time it's asked for this challenge, flag and day: for
+  /// once-a-day warnings and limits.
+  static func takeOnce(_ id: String, _ what: String, _ now: Date = Date()) -> Bool {
+    let key = "oruv.v2.ch.\(what).\(id)." + dayKey(now)
+    guard defaults?.bool(forKey: key) != true else { return false }
+    defaults?.set(true, forKey: key)
     return true
   }
 
-  /// One daily monitor for the detox, warning at 25 minutes and locking at 30.
-  ///
-  /// iOS counts a monitor's usage from the moment it is registered, so
-  /// registering again sets the day's count back to zero. The app calls this
-  /// on every open, so it only registers when the challenge, its apps or the
-  /// events changed, or when iOS has dropped the monitor.
+  /// The challenge monitors that count time in picked apps:
+  /// - Doomscroll Detox, all day: a warning at 25 minutes, locked at 30.
+  /// - Phone-free Mornings, 7 to 9 AM: a warning at 3 minutes, and at 5 the
+  ///   morning is missed (nothing is locked).
   static func syncChallengeMonitors() {
     let center = DeviceActivityCenter()
-    let name = DeviceActivityName(challengePrefix + detoxId)
-    let ours = center.activities.filter { $0.rawValue.hasPrefix(challengePrefix) }
-    func stopAll() {
-      center.stopMonitoring(ours)
-      defaults?.removeObject(forKey: detoxSigKey)
-      unlockDetox()
+    let running = loadChallenges()
+    syncUsageMonitor(detoxId, detoxSelection, from: 0, until: DateComponents(hour: 23, minute: 59),
+                     warn: 25, limit: 30, running: running, center: center)
+    syncUsageMonitor(morningsId, morningsSelection, from: 7, until: DateComponents(hour: 9, minute: 0),
+                     warn: 3, limit: 5, running: running, center: center)
+    let known: Set<String> = [challengePrefix + detoxId, challengePrefix + morningsId]
+    center.stopMonitoring(center.activities.filter { $0.rawValue.hasPrefix(challengePrefix) && !known.contains($0.rawValue) })
+    if running.contains(where: { $0.id == detoxId }), detoxLockedToday() { lockDetox() } else { unlockDetox() }
+  }
+
+  /// One daily monitor for challenge [id] over the apps in [selection].
+  ///
+  /// iOS counts a monitor's usage from the moment it is registered, so
+  /// registering again sets the count back to zero. The app calls this on
+  /// every open, so it only registers when the challenge, its apps or the
+  /// events changed, or when iOS has dropped the monitor.
+  private static func syncUsageMonitor(
+    _ id: String, _ selection: String, from startHour: Int, until end: DateComponents,
+    warn: Int, limit: Int, running: [ChallengeSpec], center: DeviceActivityCenter
+  ) {
+    let name = DeviceActivityName(challengePrefix + id)
+    func stop() {
+      center.stopMonitoring([name])
+      defaults?.removeObject(forKey: monitorSigKey(id))
     }
-    guard let c = loadChallenges().first(where: { $0.id == detoxId }) else { return stopAll() }
-    let sel = loadSelection(detoxSelection)
+    guard let c = running.first(where: { $0.id == id }) else { return stop() }
+    let sel = loadSelection(selection)
     guard !(sel.applicationTokens.isEmpty && sel.categoryTokens.isEmpty && sel.webDomainTokens.isEmpty),
-          let file = read(selectionFile(detoxSelection))
-    else { return stopAll() }
+          let file = read(selectionFile(selection))
+    else { return stop() }
 
     var h = SHA256()
     h.update(data: file)
-    h.update(data: Data("|\(detoxMonitorVersion)|\(c.startedOn.timeIntervalSince1970)".utf8))
+    h.update(data: Data("|\(challengeMonitorVersion)|\(c.startedOn.timeIntervalSince1970)|\(warn)|\(limit)".utf8))
     let sig = h.finalize().map { String(format: "%02x", $0) }.joined()
+    if center.activities.contains(name), defaults?.string(forKey: monitorSigKey(id)) == sig { return }
 
-    if center.activities.contains(name), defaults?.string(forKey: detoxSigKey) == sig {
-      if detoxLockedToday() { lockDetox() } else { unlockDetox() }
-      return
-    }
-
-    center.stopMonitoring(ours)
-    // Count today's earlier use too, so registering again mid-day doesn't
+    center.stopMonitoring([name])
+    // Count use from earlier in the window too, so registering again doesn't
     // forgive it. Not on the day the user joined: use before joining
     // shouldn't count against Day 1.
     let past = c.startedOn < Calendar.current.startOfDay(for: Date())
@@ -385,18 +402,15 @@ enum OruvCore {
         threshold: DateComponents(minute: minutes))
     }
     let schedule = DeviceActivitySchedule(
-      intervalStart: DateComponents(hour: 0, minute: 0),
-      intervalEnd: DateComponents(hour: 23, minute: 59),
-      repeats: true)
+      intervalStart: DateComponents(hour: startHour, minute: 0), intervalEnd: end, repeats: true)
     do {
-      try center.startMonitoring(name, during: schedule, events: [detoxWarn: event(25), detoxLimit: event(30)])
-      defaults?.set(sig, forKey: detoxSigKey)
-      log("detox monitor set (past: \(past); \(sel.applicationTokens.count) apps, \(sel.categoryTokens.count) categories)")
+      try center.startMonitoring(name, during: schedule, events: [usageWarn: event(warn), usageLimit: event(limit)])
+      defaults?.set(sig, forKey: monitorSigKey(id))
+      log("\(id) monitor set (past: \(past); \(sel.applicationTokens.count) apps, \(sel.categoryTokens.count) categories)")
     } catch {
-      defaults?.removeObject(forKey: detoxSigKey)
-      log("detox monitor failed: \(error)")
+      defaults?.removeObject(forKey: monitorSigKey(id))
+      log("\(id) monitor failed: \(error)")
     }
-    if detoxLockedToday() { lockDetox() } else { unlockDetox() }
   }
 
   // MARK: - Notifications

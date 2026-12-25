@@ -171,11 +171,19 @@ class ShieldEngine {
       SelectionSummary.from(await _call<Map>('selection', {'shieldId': shieldId}));
 
   /// Opens Apple's picker for one shield. Null when cancelled.
-  Future<SelectionSummary?> pickApps(String shieldId, {String? title, bool keepExisting = false}) async {
+  /// Opens Apple's app picker for [shieldId]. [keepExisting]: earlier picks
+  /// can't be removed (a strict shield), with [note] explaining that.
+  /// [wantsAll]: steer the user to All Apps & Categories (a callout in
+  /// [accent], Apple's header line, and a check on Done).
+  Future<SelectionSummary?> pickApps(String shieldId,
+      {String? title, bool keepExisting = false, String? note, bool wantsAll = false, int? accent}) async {
     final raw = await _call<Map>('pickApps', {
       'shieldId': shieldId,
       'title': ?title,
       'keepExisting': keepExisting,
+      'note': ?note,
+      'wantsAll': wantsAll,
+      'accent': ?accent,
     });
     return raw == null ? null : SelectionSummary.from(raw);
   }
