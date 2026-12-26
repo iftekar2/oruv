@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'mascot.dart';
 import 'shield_widgets.dart';
@@ -241,9 +242,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: () => s.setSetting(() => s.haptics = !s.haptics),
                 ),
                 _Row(
-                  icon: Icons.chat_bubble_outline_rounded,
-                  title: 'Help & feedback',
-                  onTap: () => _toast('Opens the feedback form'),
+                  icon: Icons.support_agent_rounded,
+                  title: 'Support',
+                  onTap: _openSupport,
                 ),
                 _Row(
                   icon: Icons.star_outline_rounded,
@@ -282,6 +283,14 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  static final _supportUrl = Uri.parse('https://oruvsupportwebsite.netlify.app/');
+
+  Future<void> _openSupport() async {
+    final ok = await launchUrl(_supportUrl, mode: LaunchMode.inAppBrowserView)
+        .catchError((_) => false);
+    if (!ok) _toast("Couldn't open the support page");
   }
 
   Widget _header(String t) => Padding(
