@@ -5,6 +5,7 @@
 // Blocking rules live in OruvShieldCore.swift, shared with the extensions.
 
 import Flutter
+import StoreKit
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -248,6 +249,18 @@ final class OruvShieldEngine: NSObject {
     case "showScreenTime":
       presentScreenTime()
       result(true)
+
+    case "requestReview":
+      // Apple's rating pop-up. iOS decides whether it actually shows: at
+      // most 3 times a year per person, never in TestFlight, and in builds
+      // from Xcode it shows but can't submit.
+      if let scene = UIApplication.shared.connectedScenes
+        .first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene {
+        SKStoreReviewController.requestReview(in: scene)
+        result(true)
+      } else {
+        result(false)
+      }
 
     case "resetLocal":
       for s in OruvCore.loadShields() { OruvCore.clear(s.id); OruvCore.remove(OruvCore.selectionFile(s.id)) }

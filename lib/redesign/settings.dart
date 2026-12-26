@@ -249,7 +249,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 _Row(
                   icon: Icons.star_outline_rounded,
                   title: 'Rate Oruv',
-                  onTap: () => _toast('Opens the App Store review sheet'),
+                  onTap: _openReview,
                 ),
                 _Row(
                   icon: Icons.shield_outlined,
@@ -286,6 +286,16 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   static final _supportUrl = Uri.parse('https://oruvsupportwebsite.netlify.app/');
+
+  // Opens Oruv's page in the App Store app, straight on "Write a Review".
+  static final _reviewUrl =
+      Uri.parse('https://apps.apple.com/us/app/oruv-screen-time-control/id6835261989?action=write-review');
+
+  Future<void> _openReview() async {
+    final ok = await launchUrl(_reviewUrl, mode: LaunchMode.externalApplication)
+        .catchError((_) => false);
+    if (!ok) _toast("Couldn't open the App Store");
+  }
 
   Future<void> _openSupport() async {
     final ok = await launchUrl(_supportUrl, mode: LaunchMode.inAppBrowserView)

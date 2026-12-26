@@ -1836,6 +1836,43 @@ class OruvState extends ChangeNotifier {
       notifyListeners();
     }
     _resumeSub ??= _engine.resumed.listen((_) => refreshLive());
+    unawaited(maybeAskForReview());
+  }
+
+  // ---- Rating pop-up
+
+  /// When this phone first reached home signed in (the 7-day clock's start),
+  /// and whether the rating pop-up was already asked for. Kept per phone and
+  /// not cleared on sign-out, so nobody is asked twice.
+  static const _reviewSinceKey = 'oruv.review.since';
+  static const _reviewAskedKey = 'oruv.review.asked';
+  static const reviewAfter = Duration(days: 7);
+  bool _reviewBusy = false;
+
+  /// Shows Apple's rating pop-up once, the first time Oruv is opened 7 or
+  /// more days after setup. Runs when home loads and each time the app
+  /// comes back to the front.
+  Future<void> maybeAskForReview() async {
+    if (!live || _reviewBusy) return;
+    _reviewBusy = true;
+    try {
+      final p = await _prefs;
+      if (p.getBool(_reviewAskedKey) ?? false) return;
+      final since = DateTime.tryParse(p.getString(_reviewSinceKey) ?? '');
+      if (since == null) {
+        await p.setString(_reviewSinceKey, now().toIso8601String());
+        return;
+      }
+      if (now().difference(since) < reviewAfter) return;
+      // Let home settle first, and skip if a focus or break is running.
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (session != null) return;
+      if (await _engine.requestReview()) await p.setBool(_reviewAskedKey, true);
+    } catch (e) {
+      debugPrint('review prompt: $e');
+    } finally {
+      _reviewBusy = false;
+    }
   }
 
   /// Picks up what happened while the app was in the background.
@@ -1852,6 +1889,7 @@ class OruvState extends ChangeNotifier {
       debugPrint('refreshLive failed: $e');
     }
     notifyListeners();
+    unawaited(maybeAskForReview());
   }
 
   Future<void> refreshStreak() async {

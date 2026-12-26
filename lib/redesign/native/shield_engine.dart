@@ -246,4 +246,7 @@ class ShieldEngine {
 
   /// Opens the native Screen time page (usage data can only be drawn natively).
   Future<void> showScreenTime() => _call('showScreenTime');
+
+  /// Asks iOS to show Apple's rating pop-up. False if the app wasn't in front.
+  Future<bool> requestReview() async => await _call<bool>('requestReview') ?? false;
 }
