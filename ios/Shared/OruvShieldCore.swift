@@ -688,18 +688,15 @@ enum OruvCore {
     DeviceActivityCenter().stopMonitoring([name])
   }
 
-  /// Repeating schedule monitors from earlier builds. iOS never fired
-  /// them at the window's times, so they're only ever stopped now.
-  static let scheduleEndPrefix = "oruv.v2.schedend."
+  // Two layers wake Oruv when a scheduled window starts or ends, both set
+  // by the app and neither needing the extension to set the next one:
+  // - a daily repeating monitor per window ("oruv.v2.sched.<start>-<end>")
+  // - one-off ones at the next few boundaries ("oruv.v2.tick.<unix seconds>")
+  //
+  // The monitor extension must not call DeviceActivityCenter from its
+  // callbacks: it stalled there for almost 3 minutes.
 
-  /// One-off wake-ups at the next moments a scheduled window starts or
-  /// ends: "oruv.v2.tick.<unix seconds>". Repeating daily monitors never
-  /// fired with the app closed; dated one-off ones (the kind that ends quick
-  /// shields) do. Each wake plans the next ones, so the chain runs without
-  /// the app.
   static let tickPrefix = "oruv.v2.tick."
-  /// With nothing scheduled soon, wake anyway to plan again.
-  static let tickRefresh: TimeInterval = 12 * 3600
 
   /// Length of a window in minutes; overnight windows wrap past midnight.
   static func windowLength(_ sh: ShieldSpec) -> Int {
@@ -732,10 +729,9 @@ enum OruvCore {
     return Date(timeIntervalSince1970: t)
   }
 
-  /// Keeps one-off wake-ups registered for the next two boundaries (two, so
-  /// one failed wake doesn't break the chain). Ones iOS still lists are left
-  /// alone. A tick that's stopped early ends early; the monitor extension
-  /// ignores that (see `tickTarget`).
+  /// Keeps one-off wake-ups registered for the next two boundaries. Ones iOS
+  /// still lists are left alone. A tick that's stopped early ends early; the
+  /// monitor extension ignores that (see `tickTarget`). App only.
   static func planTicks(at now: Date = Date()) {
     let center = DeviceActivityCenter()
     var targets = nextBoundaries(after: now, count: 2)
@@ -745,10 +741,6 @@ enum OruvCore {
        !targets.contains(midnight) {
       targets = (targets + [midnight]).sorted()
     }
-    if targets.isEmpty || targets[0].timeIntervalSince(now) > tickRefresh {
-      targets = [now.addingTimeInterval(tickRefresh)]
-    }
-    targets = targets.filter { $0.timeIntervalSince(now) <= tickRefresh }
     let want = Set(targets.map { DeviceActivityName(tickPrefix + String(Int($0.timeIntervalSince1970))) })
     let listed = Set(center.activities.filter { $0.rawValue.hasPrefix(tickPrefix) })
     let stale = listed.subtracting(want)
@@ -823,15 +815,46 @@ enum OruvCore {
     center.removeDeliveredNotifications(withIdentifiers: ids)
   }
 
-  /// Plans the schedule wake-ups from the shields as they are now, and
-  /// stops the repeating monitors earlier builds registered.
+  /// Minutes since midnight each daily monitor runs from and to. iOS wants
+  /// at least 15 minutes, so a short window gets one for its start and one
+  /// for its end.
+  static func dailySpans() -> Set<[Int]> {
+    var out = Set<[Int]>()
+    for sh in loadShields() where sh.enabled && sh.isScheduled {
+      guard let s = sh.startMinute, let e = sh.endMinute, windowLength(sh) > 0 else { continue }
+      if windowLength(sh) >= 15 {
+        out.insert([s, e])
+      } else {
+        out.insert([s, (s + 20) % 1440])
+        out.insert([e, (e + 20) % 1440])
+      }
+    }
+    return out
+  }
+
+  /// Sets the wake-ups from the shields as they are now. Ones already set
+  /// are left alone. App only.
   static func syncScheduleMonitors() {
     let center = DeviceActivityCenter()
+    let want = Dictionary(uniqueKeysWithValues: dailySpans().map {
+      (DeviceActivityName(schedulePrefix + "\($0[0])-\($0[1])"), $0)
+    })
     let old = center.activities.filter {
-      $0.rawValue.hasPrefix(schedulePrefix) || $0.rawValue.hasPrefix(scheduleEndPrefix)
-        || !$0.rawValue.hasPrefix("oruv.v2.")
+      ($0.rawValue.hasPrefix(schedulePrefix) && want[$0] == nil) || !$0.rawValue.hasPrefix("oruv.v2.")
     }
     stopMonitors(old)
+    let listed = Set(center.activities)
+    for (name, span) in want where !listed.contains(name) {
+      do {
+        try center.startMonitoring(name, during: DeviceActivitySchedule(
+          intervalStart: DateComponents(hour: span[0] / 60, minute: span[0] % 60),
+          intervalEnd: DateComponents(hour: span[1] / 60, minute: span[1] % 60),
+          repeats: true))
+        log("daily set \(name.rawValue)")
+      } catch {
+        log("daily failed \(name.rawValue): \(error)")
+      }
+    }
     planTicks()
     planBackups()
     cancelBackups()

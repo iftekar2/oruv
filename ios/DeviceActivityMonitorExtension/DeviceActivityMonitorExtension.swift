@@ -23,9 +23,12 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     // A tick's interval starts when it's registered: nothing to do.
     if name.hasPrefix(OruvCore.tickPrefix) { return }
 
-    let active = OruvCore.reconcile()
-    OruvCore.log("ext files read, start \(name) -> \(active.keys.sorted())")
-    OruvCore.noteWindows()
+    // The clock can read a hair before the boundary, so judge a moment later.
+    let later = Date().addingTimeInterval(2)
+    let active = OruvCore.reconcile(at: later)
+    OruvCore.noteWindows(at: later)
+    OruvCore.cancelBackups(at: later)
+    OruvCore.log("ext done start \(name) -> \(active.keys.sorted())")
   }
 
   override func intervalDidEnd(for activity: DeviceActivityName) {
@@ -56,16 +59,10 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     }
 
     let active = OruvCore.reconcile(at: later)
-    OruvCore.log("ext files read, end \(name) -> \(active.keys.sorted())")
     OruvCore.noteWindows(at: later)
-    if name.hasPrefix(OruvCore.tickPrefix) {
-      OruvCore.cancelBackups(at: later)
-      OruvCore.planTicks(at: later)
-      // Starts any counter iOS hasn't started for the new day.
-      OruvCore.syncChallengeMonitors()
-      OruvCore.ensureNudgeMonitor()
-      OruvCore.log("tick \(name) -> \(active.keys.sorted())")
-    }
+    OruvCore.cancelBackups(at: later)
+    // Don't call DeviceActivityCenter here: it stalls (see OruvCore's ticks).
+    OruvCore.log("ext done end \(name) -> \(active.keys.sorted())")
   }
 
   /// Doomscroll alerts: every 5 minutes of social and games (see
