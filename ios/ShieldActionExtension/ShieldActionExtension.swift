@@ -40,6 +40,8 @@ class ShieldActionExtension: ShieldActionDelegate {
     let now = Date()
     let sessionId = OruvCore.loadRuntime().session.flatMap { now < $0.end ? $0.id : nil }
 
+    // If iOS missed the midnight wake-up, a tap opens the detox's apps.
+    OruvCore.syncDetoxLock(at: now)
     let detox = OruvCore.lockedByDetox(app: token.flatMap(OruvCore.decodeAppToken), at: now)
     if action == .secondaryButtonPressed && !detox && OruvCore.canOfferPass(at: now) {
       var rt = OruvCore.loadRuntime()

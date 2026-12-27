@@ -17,8 +17,8 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     // First thing, before any file read: proves iOS woke us (UserDefaults only).
     OruvCore.log("ext woke start \(name)")
 
-    // A new day for the detox: social apps open again.
-    if name == OruvCore.challengePrefix + OruvCore.detoxId { OruvCore.unlockDetox() }
+    // Remember that iOS has this usage counter running today.
+    OruvCore.markCounting(activity)
 
     // A tick's interval starts when it's registered: nothing to do.
     if name.hasPrefix(OruvCore.tickPrefix) { return }
@@ -48,8 +48,6 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
       later = max(later, target.addingTimeInterval(1))
     }
 
-    if name == OruvCore.challengePrefix + OruvCore.detoxId { OruvCore.unlockDetox() }
-
     if activity == OruvCore.resumeActivity {
       var rt = OruvCore.loadRuntime()
       if let b = rt.breakUntil, b <= later { rt.breakUntil = nil }
@@ -61,7 +59,11 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     OruvCore.log("ext files read, end \(name) -> \(active.keys.sorted())")
     OruvCore.noteWindows(at: later)
     if name.hasPrefix(OruvCore.tickPrefix) {
+      OruvCore.cancelBackups(at: later)
       OruvCore.planTicks(at: later)
+      // Starts any counter iOS hasn't started for the new day.
+      OruvCore.syncChallengeMonitors()
+      OruvCore.ensureNudgeMonitor()
       OruvCore.log("tick \(name) -> \(active.keys.sorted())")
     }
   }
@@ -84,31 +86,35 @@ class DeviceActivityMonitorExtension: DeviceActivityMonitor {
     guard let c = OruvCore.loadChallenges().first(where: { $0.id == id }) else { return }
     let now = Date()
     let key = OruvCore.dayKey(now)
-    logger.info("[Oruv] \(id, privacy: .public) \(event.rawValue, privacy: .public)")
+    guard let used = OruvCore.usageReached(event, challenge: id, at: now) else { return }
+    logger.info("[Oruv] \(id, privacy: .public) \(used) min")
 
     switch id {
     case OruvCore.detoxId:
-      if event == OruvCore.usageWarn, !OruvCore.detoxLockedToday(now), OruvCore.takeOnce(id, "warn", now) {
-        OruvCore.notify(id: "oruv.chx.warn.\(key)", title: c.title,
-                        body: "5 minutes of social left today. Make them count.")
-      } else if event == OruvCore.usageLimit, !OruvCore.detoxLockedToday(now) {
+      if OruvCore.detoxLockedToday(now) { return }
+      if used >= OruvCore.detoxLimit {
         OruvCore.lockDetox(at: now)
         OruvCore.appendEvent(.init(
           id: OruvCore.newId(), type: "challenge_limit", at: now, challengeId: id))
         OruvCore.notify(id: "oruv.chx.limit.\(key)", title: c.title,
                         body: "That’s 30 minutes. Social apps rest until midnight.")
+      } else if used >= OruvCore.detoxWarn, OruvCore.takeOnce(id, "warn", now) {
+        let left = OruvCore.detoxLimit - used
+        OruvCore.notify(id: "oruv.chx.warn.\(key)", title: c.title,
+                        body: "\(left) minute\(left == 1 ? "" : "s") of social left today. Make \(left == 1 ? "it" : "them") count.")
       }
     case OruvCore.morningsId:
-      if event == OruvCore.usageWarn, OruvCore.takeOnce(id, "warn", now) {
-        OruvCore.notify(id: "oruv.chx.warn.\(id).\(key)", title: c.title,
-                        body: "That’s 3 minutes. Put the phone down to keep your morning.")
-      } else if event == OruvCore.usageLimit, OruvCore.takeOnce(id, "limit", now) {
+      if used >= OruvCore.morningsLimit {
+        guard OruvCore.takeOnce(id, "limit", now) else { return }
         OruvCore.appendEvent(.init(
           id: OruvCore.newId(), type: "challenge_limit", at: now, challengeId: id))
         UNUserNotificationCenter.current().removePendingNotificationRequests(
           withIdentifiers: ["oruv.ch.done.\(id).\(key)"])
         OruvCore.notify(id: "oruv.chx.limit.\(id).\(key)", title: c.title,
                         body: "That’s 5 minutes, so this morning is missed. Tomorrow’s a fresh start.")
+      } else if used >= OruvCore.morningsWarn, OruvCore.takeOnce(id, "warn", now) {
+        OruvCore.notify(id: "oruv.chx.warn.\(id).\(key)", title: c.title,
+                        body: "That’s \(used) minutes. Put the phone down to keep your morning.")
       }
     default:
       break

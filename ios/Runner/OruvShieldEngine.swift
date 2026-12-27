@@ -215,6 +215,7 @@ final class OruvShieldEngine: NSObject {
       }
       OruvCore.saveChallenges(list)
       OruvCore.syncChallengeMonitors()
+      OruvCore.planTicks()  // the detox needs a wake-up at midnight
       result(true)
 
     case "setChallengeNotifs":
@@ -237,10 +238,8 @@ final class OruvShieldEngine: NSObject {
       // Doomscroll alerts on or off. Returns whether the monitor runs
       // (false when no apps are picked).
       let on = args["on"] as? Bool ?? false
-      if on, args["restart"] as? Bool == false, OruvCore.nudgeOn,
-         DeviceActivityCenter().activities.contains(OruvCore.nudgeActivity) {
-        OruvCore.ensureNudgeMonitor()
-        result(true)
+      if on, args["restart"] as? Bool == false, OruvCore.nudgeOn {
+        result(OruvCore.ensureNudgeMonitor())
         return
       }
       OruvCore.nudgeOn = on

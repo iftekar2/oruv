@@ -35,9 +35,9 @@ enum OruvCore {
   static let morningsId = "mornings"
   /// Selection for the apps Phone-free Mornings counts (ideally all).
   static let morningsSelection = "challenge_mornings"
-  /// Events of the usage-counting challenge monitors (Mornings, the detox).
-  static let usageWarn = DeviceActivityEvent.Name("warn")
-  static let usageLimit = DeviceActivityEvent.Name("limit")
+  /// Minutes of use that warn, and that miss the day.
+  static let detoxWarn = 25, detoxLimit = 30
+  static let morningsWarn = 3, morningsLimit = 5
 
   // MARK: - Types
 
@@ -315,6 +315,17 @@ enum OruvCore {
 
   static func unlockDetox() { store(detoxSelection).clearAllSettings() }
 
+  /// Locks the social apps if the detox runs and today's 30 minutes are
+  /// gone, and opens them otherwise. Part of `reconcile()`, so any wake
+  /// after midnight opens them again.
+  static func syncDetoxLock(at now: Date = Date()) {
+    if detoxLockedToday(now), loadChallenges().contains(where: { $0.id == detoxId }) {
+      lockDetox(at: now)
+    } else {
+      unlockDetox()
+    }
+  }
+
   /// Whether the detox cap (not a shield) is what's blocking this app.
   static func lockedByDetox(app token: ApplicationToken?, at now: Date = Date()) -> Bool {
     guard detoxLockedToday(now), loadChallenges().contains(where: { $0.id == detoxId }) else { return false }
@@ -326,8 +337,7 @@ enum OruvCore {
 
   /// Bump when the challenge monitors' events change, so phones register
   /// them again.
-  private static let challengeMonitorVersion = 3
-  private static func monitorSigKey(_ id: String) -> String { "oruv.v2.challengeMonitor.sig." + id }
+  private static let challengeMonitorVersion = 5
 
   /// True the first time it's asked for this challenge, flag and day: for
   /// once-a-day warnings and limits.
@@ -338,6 +348,129 @@ enum OruvCore {
     return true
   }
 
+  // MARK: - Usage counters
+
+  // iOS counts a monitor's use from the moment it is registered, so
+  // registering again starts over. So Oruv keeps its own record of each
+  // counter, and of the minutes it has seen.
+
+  // BEGIN UsageCounter
+  struct UsageCounter: Codable, Equatable {
+    /// What the monitor was built from. Empty: register it again.
+    var sig = ""
+    /// The day and time it was registered.
+    var registeredDay = ""
+    var registeredAt = Date.distantPast
+    /// iOS was asked to include use from before `registeredAt`.
+    var past = false
+    /// Minutes already used that day when it was registered.
+    var base = 0
+    /// Minutes used on `day`.
+    var day = ""
+    var used = 0
+    /// The last day iOS is known to have it counting.
+    var countingDay = ""
+
+    /// Whether it can be left alone. If today's window has opened, iOS must
+    /// have started it today (or it was registered since).
+    func counting(sig want: String, day today: String, windowStart: Date, now: Date) -> Bool {
+      sig == want && (now < windowStart || countingDay == today)
+    }
+
+    /// Call just before registering. Minutes seen today carry over.
+    mutating func register(sig new: String, day today: String, windowStart: Date, past includePast: Bool, now: Date) {
+      if day != today { day = today; used = 0 }
+      sig = new
+      registeredDay = today
+      registeredAt = now
+      base = used
+      past = includePast && used == 0
+      if now >= windowStart { countingDay = today }
+    }
+
+    /// iOS reports `mark` minutes of use. Returns today's total, or nil if
+    /// it's old news or can't be true yet.
+    mutating func record(mark: Int, day today: String, windowStart: Date, now: Date) -> Int? {
+      if day != today { day = today; used = 0 }
+      let fresh = registeredDay == today
+      let from = fresh && !past ? max(registeredAt, windowStart) : windowStart
+      // iOS can report time that hasn't passed. Its marks are spent then,
+      // so have the app register again.
+      guard Double(mark * 60) <= now.timeIntervalSince(from) + 90 else {
+        sig = ""
+        return nil
+      }
+      let total = (fresh ? base : 0) + mark
+      guard total > used else { return nil }
+      used = total
+      return total
+    }
+  }
+  // END UsageCounter
+
+  private static func usageKey(_ name: DeviceActivityName) -> String { "oruv.v2.usage." + name.rawValue }
+
+  static func loadUsage(_ name: DeviceActivityName) -> UsageCounter {
+    defaults?.data(forKey: usageKey(name)).flatMap { try? JSONDecoder().decode(UsageCounter.self, from: $0) }
+      ?? UsageCounter()
+  }
+
+  static func saveUsage(_ name: DeviceActivityName, _ u: UsageCounter) {
+    if let d = try? JSONEncoder().encode(u) { defaults?.set(d, forKey: usageKey(name)) }
+  }
+
+  /// iOS started this counter's interval for today.
+  static func markCounting(_ name: DeviceActivityName, at now: Date = Date()) {
+    guard name == nudgeActivity || name.rawValue.hasPrefix(challengePrefix) else { return }
+    var u = loadUsage(name)
+    u.countingDay = dayKey(now)
+    saveUsage(name, u)
+  }
+
+  private static func noteRegistration(
+    _ name: DeviceActivityName, sig: String, windowStart: Date? = nil, past: Bool = false
+  ) {
+    let now = Date()
+    var u = loadUsage(name)
+    // The alerts count stretches, not a daily total: nothing carries over.
+    if name == nudgeActivity { u.used = 0 }
+    u.register(sig: sig, day: dayKey(now), windowStart: windowStart ?? Calendar.current.startOfDay(for: now),
+               past: past, now: now)
+    saveUsage(name, u)
+  }
+
+  private static func forgetRegistration(_ name: DeviceActivityName) {
+    var u = loadUsage(name)
+    u.sig = ""
+    saveUsage(name, u)
+  }
+
+  private static func monitorSig(_ selection: Data, _ rest: String) -> String {
+    var h = SHA256()
+    h.update(data: selection)
+    h.update(data: Data(("|" + rest).utf8))
+    return h.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// When a challenge starts counting on `now`'s day.
+  private static func usageWindowStart(_ id: String, _ now: Date) -> Date {
+    let day = Calendar.current.startOfDay(for: now)
+    guard id == morningsId else { return day }
+    return Calendar.current.date(bySettingHour: 7, minute: 0, second: 0, of: day) ?? day
+  }
+
+  /// A challenge's counter reached one of its marks ("m12"). Returns the
+  /// minutes used today, or nil if there's nothing new.
+  static func usageReached(_ event: DeviceActivityEvent.Name, challenge id: String, at now: Date = Date()) -> Int? {
+    guard event.rawValue.hasPrefix("m"), let mark = Int(event.rawValue.dropFirst()) else { return nil }
+    let name = DeviceActivityName(challengePrefix + id)
+    var u = loadUsage(name)
+    let total = u.record(mark: mark, day: dayKey(now), windowStart: usageWindowStart(id, now), now: now)
+    saveUsage(name, u)
+    log("\(id) mark \(mark) -> \(total.map { "\($0) min today" } ?? "ignored")")
+    return total
+  }
+
   /// The challenge monitors that count time in picked apps:
   /// - Doomscroll Detox, all day: a warning at 25 minutes, locked at 30.
   /// - Phone-free Mornings, 7 to 9 AM: a warning at 3 minutes, and at 5 the
@@ -346,28 +479,29 @@ enum OruvCore {
     let center = DeviceActivityCenter()
     let running = loadChallenges()
     syncUsageMonitor(detoxId, detoxSelection, from: 0, until: DateComponents(hour: 23, minute: 59),
-                     warn: 25, limit: 30, running: running, center: center)
+                     limit: detoxLimit, running: running, center: center)
     syncUsageMonitor(morningsId, morningsSelection, from: 7, until: DateComponents(hour: 9, minute: 0),
-                     warn: 3, limit: 5, running: running, center: center)
+                     limit: morningsLimit, running: running, center: center)
     let known: Set<String> = [challengePrefix + detoxId, challengePrefix + morningsId]
-    center.stopMonitoring(center.activities.filter { $0.rawValue.hasPrefix(challengePrefix) && !known.contains($0.rawValue) })
-    if running.contains(where: { $0.id == detoxId }), detoxLockedToday() { lockDetox() } else { unlockDetox() }
+    stopMonitors(center.activities.filter { $0.rawValue.hasPrefix(challengePrefix) && !known.contains($0.rawValue) })
+    syncDetoxLock()
   }
 
-  /// One daily monitor for challenge [id] over the apps in [selection].
+  /// One daily monitor for challenge [id] over the apps in [selection], with
+  /// a mark at every minute up to [limit]. The minutes are saved as they
+  /// come in, so registering again carries on from there.
   ///
-  /// iOS counts a monitor's usage from the moment it is registered, so
-  /// registering again sets the count back to zero. The app calls this on
-  /// every open, so it only registers when the challenge, its apps or the
-  /// events changed, or when iOS has dropped the monitor.
+  /// The app calls this on every open; it only registers when the challenge,
+  /// its apps or the marks changed, iOS hasn't started today's count, or iOS
+  /// doesn't list it.
   private static func syncUsageMonitor(
     _ id: String, _ selection: String, from startHour: Int, until end: DateComponents,
-    warn: Int, limit: Int, running: [ChallengeSpec], center: DeviceActivityCenter
+    limit: Int, running: [ChallengeSpec], center: DeviceActivityCenter
   ) {
     let name = DeviceActivityName(challengePrefix + id)
     func stop() {
       center.stopMonitoring([name])
-      defaults?.removeObject(forKey: monitorSigKey(id))
+      forgetRegistration(name)
     }
     guard let c = running.first(where: { $0.id == id }) else { return stop() }
     let sel = loadSelection(selection)
@@ -375,43 +509,49 @@ enum OruvCore {
           let file = read(selectionFile(selection))
     else { return stop() }
 
-    var h = SHA256()
-    h.update(data: file)
-    h.update(data: Data("|\(challengeMonitorVersion)|\(c.startedOn.timeIntervalSince1970)|\(warn)|\(limit)".utf8))
-    let sig = h.finalize().map { String(format: "%02x", $0) }.joined()
-    if center.activities.contains(name), defaults?.string(forKey: monitorSigKey(id)) == sig { return }
+    let now = Date()
+    let windowStart = usageWindowStart(id, now)
+    let sig = monitorSig(file, "\(challengeMonitorVersion)|\(c.startedOn.timeIntervalSince1970)|\(limit)")
+    if center.activities.contains(name),
+       loadUsage(name).counting(sig: sig, day: dayKey(now), windowStart: windowStart, now: now) { return }
 
     center.stopMonitoring([name])
-    // Count use from earlier in the window too, so registering again doesn't
-    // forgive it. Not on the day the user joined: use before joining
-    // shouldn't count against Day 1.
-    let past = c.startedOn < Calendar.current.startOfDay(for: Date())
+    // With no minutes seen yet, ask iOS to include earlier use. Not on the
+    // day the user joined: use before joining shouldn't count against Day 1.
+    noteRegistration(name, sig: sig, windowStart: windowStart,
+                     past: c.startedOn < Calendar.current.startOfDay(for: now))
+    let u = loadUsage(name)
     func event(_ minutes: Int) -> DeviceActivityEvent {
+      let threshold = DateComponents(hour: minutes / 60, minute: minutes % 60)
       if #available(iOS 17.4, *) {
         return DeviceActivityEvent(
           applications: sel.applicationTokens,
           categories: sel.categoryTokens,
           webDomains: sel.webDomainTokens,
-          threshold: DateComponents(minute: minutes),
-          includesPastActivity: past)
+          threshold: threshold,
+          includesPastActivity: u.past)
       }
       return DeviceActivityEvent(
         applications: sel.applicationTokens,
         categories: sel.categoryTokens,
         webDomains: sel.webDomainTokens,
-        threshold: DateComponents(minute: minutes))
+        threshold: threshold)
     }
+    // iOS may never report marks that earlier use has already passed, so
+    // some sit beyond the limit too.
+    let marks = Array(1...limit) + Array(stride(from: limit + 5, through: 120, by: 10))
+    let events = Dictionary(uniqueKeysWithValues: marks.map { (DeviceActivityEvent.Name("m\($0)"), event($0)) })
     let schedule = DeviceActivitySchedule(
       intervalStart: DateComponents(hour: startHour, minute: 0), intervalEnd: end, repeats: true)
     do {
-      try center.startMonitoring(name, during: schedule, events: [usageWarn: event(warn), usageLimit: event(limit)])
-      defaults?.set(sig, forKey: monitorSigKey(id))
-      log("\(id) monitor set (past: \(past); \(sel.applicationTokens.count) apps, \(sel.categoryTokens.count) categories)")
+      try center.startMonitoring(name, during: schedule, events: events)
+      log("\(id) monitor set (past: \(u.past); \(u.base) min so far; \(events.count) marks; \(sel.applicationTokens.count) apps, \(sel.categoryTokens.count) categories)")
     } catch {
-      defaults?.removeObject(forKey: monitorSigKey(id))
+      forgetRegistration(name)
       log("\(id) monitor failed: \(error)")
     }
   }
+
 
   // MARK: - Notifications
 
@@ -486,6 +626,7 @@ enum OruvCore {
     for id in ids {
       if active[id] != nil { apply(id) } else { clear(id) }
     }
+    syncDetoxLock(at: now)
     return active
   }
 
@@ -510,6 +651,14 @@ enum OruvCore {
   }
 
   // MARK: - Monitors
+
+  /// Stops these monitors. Always use this for lists: iOS takes an empty
+  /// list to mean every monitor, which once wiped all of Oruv's wake-ups
+  /// and counters each time the app opened.
+  static func stopMonitors(_ names: [DeviceActivityName]) {
+    guard !names.isEmpty else { return }
+    DeviceActivityCenter().stopMonitoring(names)
+  }
 
   static func isoWeekday(_ date: Date, calendar: Calendar = .current) -> Int {
     let w = calendar.component(.weekday, from: date)  // 1 = Sunday
@@ -584,28 +733,30 @@ enum OruvCore {
   }
 
   /// Keeps one-off wake-ups registered for the next two boundaries (two, so
-  /// one failed wake doesn't break the chain). `force` re-registers them
-  /// even if they look registered: the app does that on every open, in case
-  /// iOS dropped them. A tick re-registered early ends early; the monitor
-  /// extension ignores that (see `tickTarget`).
-  static func planTicks(at now: Date = Date(), force: Bool = false) {
+  /// one failed wake doesn't break the chain). Ones iOS still lists are left
+  /// alone. A tick that's stopped early ends early; the monitor extension
+  /// ignores that (see `tickTarget`).
+  static func planTicks(at now: Date = Date()) {
     let center = DeviceActivityCenter()
     var targets = nextBoundaries(after: now, count: 2)
+    // The detox's apps open again at midnight.
+    if loadChallenges().contains(where: { $0.id == detoxId }),
+       let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)),
+       !targets.contains(midnight) {
+      targets = (targets + [midnight]).sorted()
+    }
     if targets.isEmpty || targets[0].timeIntervalSince(now) > tickRefresh {
       targets = [now.addingTimeInterval(tickRefresh)]
     }
     targets = targets.filter { $0.timeIntervalSince(now) <= tickRefresh }
     let want = Set(targets.map { DeviceActivityName(tickPrefix + String(Int($0.timeIntervalSince1970))) })
-    let known = Set((defaults?.stringArray(forKey: "oruv.v2.ticks") ?? []).map { DeviceActivityName($0) })
     let listed = Set(center.activities.filter { $0.rawValue.hasPrefix(tickPrefix) })
-    let stale = known.union(listed).subtracting(want)
-    if !stale.isEmpty { center.stopMonitoring(Array(stale)) }
+    let stale = listed.subtracting(want)
+    stopMonitors(Array(stale))
     let cal = Calendar.current
     let parts: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
-    var registered: [String] = []
-    for name in want {
+    for name in want.subtracting(listed) {
       guard let until = tickTarget(name.rawValue) else { continue }
-      if !force && known.contains(name) { registered.append(name.rawValue); continue }
       // Apple wants intervals of at least 15 minutes, so short ones start in the past.
       let start = min(now, until.addingTimeInterval(-15 * 60 - 5))
       let schedule = DeviceActivitySchedule(
@@ -614,13 +765,62 @@ enum OruvCore {
         repeats: false)
       do {
         try center.startMonitoring(name, during: schedule)
-        registered.append(name.rawValue)
         log("tick set for \(until)")
       } catch {
         log("tick failed for \(until): \(error)")
       }
     }
-    defaults?.set(registered, forKey: "oruv.v2.ticks")
+  }
+
+  // MARK: - Backup reminders
+
+  // If iOS misses a wake-up, a scheduled shield only starts once Oruv
+  // opens. So a reminder waits a minute after each start, and the monitor
+  // extension takes it back when the shield starts on its own.
+
+  static let backupPrefix = "oruv.backup."
+  private static func backupId(_ start: Date) -> String { backupPrefix + String(Int(start.timeIntervalSince1970)) }
+
+  /// Whether a shield has anything to block.
+  private static func blocksSomething(_ id: String) -> Bool {
+    let sel = loadSelection(id)
+    return !(sel.applicationTokens.isEmpty && sel.categoryTokens.isEmpty && sel.webDomainTokens.isEmpty)
+  }
+
+  /// Schedules reminders for the next few starts, and drops the rest.
+  static func planBackups(at now: Date = Date()) {
+    let cal = Calendar.current
+    let today = cal.startOfDay(for: now)
+    var starts: [Date: String] = [:]
+    for sh in loadShields() where sh.enabled && sh.isScheduled && windowLength(sh) > 1 && blocksSomething(sh.id) {
+      for offset in 0...7 {
+        guard let day = cal.date(byAdding: .day, value: offset, to: today),
+              sh.days.contains(isoWeekday(day, calendar: cal)),
+              let start = cal.date(bySettingHour: sh.startMinute! / 60, minute: sh.startMinute! % 60, second: 0, of: day),
+              start > now else { continue }
+        starts[start] = starts[start] ?? sh.name
+      }
+    }
+    let next = starts.sorted { $0.key < $1.key }.prefix(8)
+    let wanted = Set(next.map { backupId($0.key) })
+    let center = UNUserNotificationCenter.current()
+    center.getPendingNotificationRequests { pending in
+      let old = pending.map(\.identifier).filter { $0.hasPrefix(backupPrefix) && !wanted.contains($0) }
+      if !old.isEmpty { center.removePendingNotificationRequests(withIdentifiers: old) }
+      for (start, name) in next {
+        notify(id: backupId(start), title: "Time for \(name)",
+               body: "Your apps may not be blocked yet. Tap to start.", at: start.addingTimeInterval(60))
+      }
+    }
+  }
+
+  /// The shields running now started, so their reminders aren't needed.
+  static func cancelBackups(at now: Date = Date()) {
+    let ids = loadShields().compactMap { windowStart($0, at: now) }.map(backupId)
+    guard !ids.isEmpty else { return }
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: ids)
+    center.removeDeliveredNotifications(withIdentifiers: ids)
   }
 
   /// Plans the schedule wake-ups from the shields as they are now, and
@@ -631,8 +831,10 @@ enum OruvCore {
       $0.rawValue.hasPrefix(schedulePrefix) || $0.rawValue.hasPrefix(scheduleEndPrefix)
         || !$0.rawValue.hasPrefix("oruv.v2.")
     }
-    if !old.isEmpty { center.stopMonitoring(old) }
-    planTicks(force: true)
+    stopMonitors(old)
+    planTicks()
+    planBackups()
+    cancelBackups()
   }
 
   /// Records scheduled windows opening and closing as sched_start and
@@ -689,7 +891,6 @@ enum OruvCore {
   static let nudgeMaxMinutes = nudgeTestLevels ? 60 : 120
   /// Bump when the events change, so phones re-register the monitor.
   static let nudgeVersion = 4
-  static let nudgeVersionKey = "oruv.v2.nudge.ver"
   /// Extra wall-clock time allowed between two events before the stretch
   /// counts as broken (switching apps briefly, a quick reply).
   static let nudgeGrace: TimeInterval = 4 * 60
@@ -712,8 +913,8 @@ enum OruvCore {
   }
 
   /// Registers the daily monitor (or stops it). Re-registering restarts the
-  /// day's count from zero, so only call it when the toggle or picks change,
-  /// or when iOS has dropped the monitor. Returns whether it's running.
+  /// day's count from zero, so only call it when the toggle or picks change;
+  /// otherwise use `ensureNudgeMonitor`. Returns whether it's running.
   @discardableResult
   static func syncNudgeMonitor() -> Bool {
     let center = DeviceActivityCenter()
@@ -722,7 +923,10 @@ enum OruvCore {
     let sel = loadSelection(nudgeSelection)
     guard nudgeOn,
           !(sel.applicationTokens.isEmpty && sel.categoryTokens.isEmpty && sel.webDomainTokens.isEmpty)
-    else { return false }
+    else {
+      forgetRegistration(nudgeActivity)
+      return false
+    }
     var events: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
     for m in stride(from: nudgeStep, through: nudgeMaxMinutes, by: nudgeStep) {
       events[nudgeEventName(m)] = DeviceActivityEvent(
@@ -735,22 +939,33 @@ enum OruvCore {
       intervalStart: DateComponents(hour: 0, minute: 0),
       intervalEnd: DateComponents(hour: 23, minute: 59),
       repeats: true)
+    noteRegistration(nudgeActivity, sig: nudgeSig())
     do {
       try center.startMonitoring(nudgeActivity, during: schedule, events: events)
-      defaults?.set(nudgeVersion, forKey: nudgeVersionKey)
       log("nudge monitor set (\(events.count) events; \(sel.applicationTokens.count) apps, \(sel.categoryTokens.count) categories, \(sel.webDomainTokens.count) sites)")
       return true
     } catch {
+      forgetRegistration(nudgeActivity)
       log("nudge monitor failed: \(error)")
       return false
     }
   }
 
-  /// Registers the monitor if it should run but iOS doesn't list it.
-  static func ensureNudgeMonitor() {
-    guard nudgeOn else { return }
-    let current = defaults?.integer(forKey: nudgeVersionKey) == nudgeVersion
-    if !current || !DeviceActivityCenter().activities.contains(nudgeActivity) { syncNudgeMonitor() }
+  private static func nudgeSig() -> String {
+    monitorSig(read(selectionFile(nudgeSelection)) ?? Data(), "nudge|\(nudgeVersion)")
+  }
+
+  /// Registers the monitor if it should run but isn't known to be counting
+  /// today. Returns whether it's running.
+  @discardableResult
+  static func ensureNudgeMonitor() -> Bool {
+    guard nudgeOn else { return false }
+    let start = Calendar.current.startOfDay(for: Date())
+    if DeviceActivityCenter().activities.contains(nudgeActivity),
+       loadUsage(nudgeActivity).counting(sig: nudgeSig(), day: dayKey(Date()), windowStart: start, now: Date()) {
+      return true
+    }
+    return syncNudgeMonitor()
   }
 
   /// The minute marks that get a notification: 30, then every 15
@@ -780,6 +995,14 @@ enum OruvCore {
     if st?.day != day { st = nil }
     // iOS sometimes delivers an event twice.
     if let s = st, minutes <= s.lastMinutes { return }
+    // And sometimes before the time was really used.
+    var usage = loadUsage(nudgeActivity)
+    guard usage.record(mark: minutes, day: day, windowStart: Calendar.current.startOfDay(for: now), now: now) != nil else {
+      saveUsage(nudgeActivity, usage)
+      log("nudge \(minutes) min ignored")
+      return
+    }
+    saveUsage(nudgeActivity, usage)
 
     let step = TimeInterval(nudgeStep * 60)
     var s: NudgeState
@@ -854,7 +1077,7 @@ enum OruvCore {
   static func retireLegacy() {
     let center = DeviceActivityCenter()
     let legacy = center.activities.filter { !$0.rawValue.hasPrefix("oruv.v2.") }
-    if !legacy.isEmpty { center.stopMonitoring(legacy) }
+    stopMonitors(legacy)
     ManagedSettingsStore().clearAllSettings()
   }
 
