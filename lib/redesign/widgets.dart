@@ -503,7 +503,9 @@ class WaveClipper extends CustomClipper<Path> {
   bool shouldReclip(WaveClipper old) => old.p != p;
 }
 
-Route<T> fadeRoute<T>(Widget page, {int ms = 500}) => PageRouteBuilder<T>(
+/// [name] is the screen name analytics records.
+Route<T> fadeRoute<T>(Widget page, {int ms = 500, String? name}) => PageRouteBuilder<T>(
+      settings: RouteSettings(name: name),
       transitionDuration: Duration(milliseconds: ms),
       reverseTransitionDuration: Duration(milliseconds: ms),
       pageBuilder: (_, __, ___) => page,
@@ -520,7 +522,8 @@ Route<T> fadeRoute<T>(Widget page, {int ms = 500}) => PageRouteBuilder<T>(
     );
 
 /// The new page rises from the bottom behind a wavy edge, like water.
-Route<T> waveRoute<T>(Widget page, {int ms = 1100}) => PageRouteBuilder<T>(
+Route<T> waveRoute<T>(Widget page, {int ms = 1100, String? name}) => PageRouteBuilder<T>(
+      settings: RouteSettings(name: name),
       transitionDuration: Duration(milliseconds: ms),
       reverseTransitionDuration: const Duration(milliseconds: 500),
       pageBuilder: (_, __, ___) => page,

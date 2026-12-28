@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/analytics.dart';
 import 'challenge_tracking.dart';
 import 'data/repo.dart';
 import 'mascot.dart';
@@ -892,6 +893,7 @@ class OruvState extends ChangeNotifier {
     shields.add(sh);
     _trackWindows();
     notifyListeners();
+    _trackCreated(sh, 'custom', apps: apps.length);
     if (live) {
       // The create sheet picked apps into the draft selection.
       _repo.bg('add shield', () async {
@@ -904,6 +906,21 @@ class OruvState extends ChangeNotifier {
       });
     }
     return sh;
+  }
+
+  /// [template] is a [ShieldTemplate] key. A shield's own name is private.
+  /// Shields made by [shieldById] aren't counted: opening a challenge's page
+  /// is enough to make one. 'challenge_started' covers those.
+  void _trackCreated(Shield sh, String source, {required int apps, String? template}) {
+    Analytics.track('shield_created', {
+      'source': source,
+      if (template != null) 'template': template,
+      'app_count': apps,
+      'strict': sh.strict,
+      'days_per_week': sh.dayList.length,
+      if (sh.scheduled) 'start_hour': sh.startMinute! ~/ 60,
+      if (sh.scheduled) 'scheduled_minutes': (sh.endMinute! - sh.startMinute!) % 1440,
+    });
   }
 
   /// Where the create-shield sheet keeps its picks until the shield exists.
@@ -938,6 +955,7 @@ class OruvState extends ChangeNotifier {
     required int minutes,
     required bool strict,
     DateTime? start,
+    String source = 'manual',
   }) {
     shield.apps = apps;
     final sess = ShieldSession(shield: shield, apps: apps, minutes: minutes, strict: strict, start: start ?? now());
@@ -945,6 +963,12 @@ class OruvState extends ChangeNotifier {
     breakUntil = null;
     _tick ??= Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
     notifyListeners();
+    Analytics.track('shield_started', {
+      'source': source,
+      'minutes': minutes,
+      'strict': strict,
+      'app_count': shield.blockedCount,
+    });
     if (!live) return;
     _repo.bg('start session', () async {
       await _engine.startSession(
@@ -986,6 +1010,14 @@ class OruvState extends ChangeNotifier {
     if (mins > 0) _markChallenges({'deep'}, ChallengeMark('focus', s.start, end));
     if (announce) results.value = SessionResult(s, completed, mins);
     notifyListeners();
+    Analytics.track('shield_ended', {
+      'source': 'manual',
+      'outcome': completed ? 'completed' : 'ended_early',
+      'planned_minutes': s.minutes,
+      'protected_minutes': mins,
+      'strict': s.strict,
+      'breaks': s.breaks,
+    });
     if (!live) return;
     _repo.bg('finish session', () async {
       await _engine.endSession();
@@ -1008,6 +1040,11 @@ class OruvState extends ChangeNotifier {
     breakUntil = now().add(Duration(minutes: minutes));
     session = s.copyWith(breaks: s.breaks + 1, breakMinutes: s.breakMinutes + minutes);
     notifyListeners();
+    Analytics.track('break_taken', {
+      'break_minutes': minutes,
+      'break_number': s.breaks + 1,
+      'minutes_in': elapsedSec ~/ 60,
+    });
     if (live) _repo.bg('break', () => _engine.startBreak(minutes));
   }
 
@@ -1172,7 +1209,7 @@ class OruvState extends ChangeNotifier {
     if (!live && onboardingApps.isNotEmpty) quick.apps = onboardingApps;
     if (quick.blockedCount == 0) return;
     if (!now().isBefore(at.add(Duration(minutes: m)))) return;
-    startShield(shield: quick, apps: quick.apps, minutes: m, strict: false, start: at);
+    startShield(shield: quick, apps: quick.apps, minutes: m, strict: false, start: at, source: 'onboarding');
   }
 
   /// Shields planned in onboarding, before there's an account. Each one's
@@ -1207,6 +1244,7 @@ class OruvState extends ChangeNotifier {
     starterPlans = [];
     if (plans.isEmpty) return;
     final made = <(Shield, StarterPlan)>[];
+    final fresh = <(Shield, StarterPlan)>[];
     for (final p in plans) {
       final t = p.template;
       var sh = shields.where((x) => x.name == t.name).firstOrNull;
@@ -1223,6 +1261,7 @@ class OruvState extends ChangeNotifier {
           sortOrder: shields.length + 1,
         );
         shields.add(sh);
+        fresh.add((sh, p));
       } else if (!live) {
         sh.apps = p.apps;
       }
@@ -1232,6 +1271,9 @@ class OruvState extends ChangeNotifier {
         ..dayList = p.dayList
         ..enabled = true;
       made.add((sh, p));
+    }
+    for (final (sh, p) in fresh) {
+      _trackCreated(sh, 'onboarding', apps: p.apps.length, template: p.template.key);
     }
     _trackWindows();
     notifyListeners();
@@ -1343,6 +1385,7 @@ class OruvState extends ChangeNotifier {
     c.startedOn = first;
     if (c.watchesShield || c.id == 'deep') c.marks.add(ChallengeMark('on', n));
     notifyListeners();
+    Analytics.track('challenge_started', {'challenge': c.id});
     _saveMarks(c);
     if (live) {
       final run = newUuid();
@@ -1356,7 +1399,17 @@ class OruvState extends ChangeNotifier {
     }
   }
 
+  void _trackChallengeEnd(Challenge c, String outcome) {
+    Analytics.track('challenge_ended', {
+      'challenge': c.id,
+      'outcome': outcome,
+      'days_counted': c.days.length,
+      'days_won': c.days.where((d) => d).length,
+    });
+  }
+
   void quitChallenge(Challenge c) {
+    if (!c.finished) _trackChallengeEnd(c, 'quit');
     final run = c.runId;
     c.started = false;
     c.days.clear();
@@ -1387,6 +1440,7 @@ class OruvState extends ChangeNotifier {
     final k = c.days.length + 1;
     final date = c.dayDate(k);
     c.days.add(done);
+    if (k == 10) _trackChallengeEnd(c, 'finished');
     final run = c.runId;
     if (!live || run == null) return;
     _repo.bg('challenge day', () async {
@@ -1960,6 +2014,9 @@ class OruvState extends ChangeNotifier {
     }
   }
 
+  /// Native events already sent to analytics, in case two syncs overlap.
+  final _tracked = <String>{};
+
   /// Uploads urges and scheduled-shield time the extensions recorded, then
   /// recounts today's urges.
   Future<void> _syncEvents() async {
@@ -1967,6 +2024,9 @@ class OruvState extends ChangeNotifier {
     final done = <String>{};
     final urges = <Map<String, Object?>>[];
     final openStarts = <String, NativeEvent>{};
+    // Sent to analytics only once the phone has let go of these events, so a
+    // sync that fails and runs again doesn't count them twice.
+    final reports = <(String, String, Map<String, Object>)>[];
     bool isUuid(String? s) => s != null && RegExp(r'^[0-9a-f-]{36}$').hasMatch(s);
 
     for (final e in events) {
@@ -1984,6 +2044,11 @@ class OruvState extends ChangeNotifier {
             'session_id': isUuid(e.sessionId) ? e.sessionId : null,
           });
           done.add(e.id);
+          reports.add((e.id, 'blocked_app_attempted', {
+            'outcome': e.outcome ?? 'blocked',
+            'shield_type': e.sessionId != null ? 'manual' : 'schedule',
+            ..._happened(e.at),
+          }));
         case 'sched_start':
           final prev = openStarts[e.shieldId ?? ''];
           if (prev != null) done.add(prev.id); // a start with no end: drop it
@@ -2007,6 +2072,25 @@ class OruvState extends ChangeNotifier {
             'protected_minutes': mins,
             'status': 'completed',
           });
+          // Switching a shield off mid-window closes it before its planned end.
+          final planned = sh.scheduled ? (sh.endMinute! - sh.startMinute!) % 1440 : mins;
+          reports
+            ..add((start.id, 'shield_started', {
+              'source': 'schedule',
+              'minutes': planned,
+              'strict': sh.strict,
+              'app_count': sh.blockedCount,
+              ..._happened(start.at),
+            }))
+            ..add((e.id, 'shield_ended', {
+              'source': 'schedule',
+              'outcome': mins >= planned - 1 ? 'completed' : 'ended_early',
+              'planned_minutes': planned,
+              'protected_minutes': mins,
+              'strict': sh.strict,
+              'breaks': 0,
+              ..._happened(e.at),
+            }));
           final n = DateTime.now();
           if (!start.at.isBefore(DateTime(n.year, n.month, n.day))) {
             blockLogs.add(BlockLog(sh, mins, '${_hm(start.at)} – ${_hm(e.at)}'));
@@ -2020,6 +2104,9 @@ class OruvState extends ChangeNotifier {
     }
     await _repo.insertUrges(urges);
     if (done.isNotEmpty) await _engine.ackEvents(done);
+    for (final (id, event, props) in reports) {
+      if (_tracked.add(id)) Analytics.track(event, props);
+    }
 
     // Scheduled windows still running (their start is kept for next time).
     final before = Map.of(scheduledRunning);
@@ -2039,6 +2126,13 @@ class OruvState extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// For things the phone noted while Oruv was closed: PostHog stamps them
+  /// when Oruv next opens, so the real time goes along.
+  static Map<String, Object> _happened(DateTime at) => {
+        'occurred_at': at.toUtc().toIso8601String(),
+        'local_hour': at.toLocal().hour,
+      };
 
   /// "Reset today" in settings.
   Future<void> resetToday() async {
@@ -2077,8 +2171,11 @@ class OruvState extends ChangeNotifier {
     reset();
   }
 
-  Future<bool> requestScreenTime() async {
+  /// [from] is where in the app it was asked.
+  Future<bool> requestScreenTime({required String from}) async {
+    final had = screenTimeAllowed;
     final ok = await _engine.requestAuthorization();
+    if (!had) Analytics.track('screen_time_permission_answered', {'granted': ok, 'from': from});
     screenTimeAllowed = ok;
     notifyListeners();
     if (live) _repo.bg('screen time flag', () => _repo.updateProfile({'screen_time_authorized': ok}));

@@ -45,7 +45,7 @@ class _NamePageState extends State<NamePage> {
     HapticFeedback.mediumImpact();
     OruvState.i.name = _c.text.trim();
     FocusScope.of(context).unfocus();
-    Navigator.pushReplacement(context, fadeRoute(const PermissionsPage()));
+    Navigator.pushReplacement(context, fadeRoute(const PermissionsPage(), name: 'Permissions'));
   }
 
   @override
@@ -166,7 +166,7 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
 
   Future<void> _askScreen() async {
     HapticFeedback.selectionClick();
-    final ok = _engine.supported ? await OruvState.i.requestScreenTime() : true;
+    final ok = _engine.supported ? await OruvState.i.requestScreenTime(from: 'onboarding') : true;
     if (!_engine.supported) OruvState.i.screenTimeAllowed = true;
     if (mounted) setState(() => _screen = ok ? _Perm.allowed : _Perm.denied);
   }
@@ -179,7 +179,7 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
 
   void _next() {
     HapticFeedback.mediumImpact();
-    Navigator.pushReplacement(context, fadeRoute(const FirstFocusPage()));
+    Navigator.pushReplacement(context, fadeRoute(const FirstFocusPage(), name: 'Choose shields'));
   }
 
   @override

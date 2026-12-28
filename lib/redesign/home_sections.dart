@@ -38,7 +38,7 @@ class StatsSection extends StatelessWidget {
                 scale: 0.97,
                 onTap: () => ShieldEngine.i.supported && s.live && s.screenTimeAllowed
                     ? ShieldEngine.i.showScreenTime()
-                    : Navigator.of(context).push(waveRoute(const ScreenTimePage())),
+                    : Navigator.of(context).push(waveRoute(const ScreenTimePage(), name: 'Screen time')),
                 child: _ScreenTimeCard(s: s),
               ),
             ),

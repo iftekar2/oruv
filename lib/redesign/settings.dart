@@ -224,7 +224,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     if (!s.live) {
                       s.setSetting(() => s.screenTimeAllowed = !s.screenTimeAllowed);
                     } else if (!s.screenTimeAllowed) {
-                      final ok = await s.requestScreenTime();
+                      final ok = await s.requestScreenTime(from: 'settings');
                       if (!ok) _toast('Allow Screen Time in the iOS Settings app');
                     } else {
                       _toast('Turn Screen Time access off in the iOS Settings app');

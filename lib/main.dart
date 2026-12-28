@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:oruv/redesign/app_root.dart';
 import 'package:oruv/services/account_lifecycle_service.dart';
+import 'package:oruv/services/analytics.dart';
 import 'package:oruv/services/secure_supabase_storage.dart';
 import 'package:posthog_flutter/posthog_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -81,6 +82,7 @@ Future<void> main() async {
         ..debug = kDebugMode
         ..flushAt = 1;
       await Posthog().setup(config);
+      Analytics.usePosthog();
       debugPrint('PostHog successfully initialized with host: $posthogHost');
     } catch (e) {
       debugPrint('Note: PostHog setup failed: $e');

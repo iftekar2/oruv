@@ -39,7 +39,7 @@ class _GoalPageState extends State<GoalPage> {
 
   void _done() {
     s.goal = _goal;
-    Navigator.pushReplacement(context, fadeRoute(const FeelBestPage()));
+    Navigator.pushReplacement(context, fadeRoute(const FeelBestPage(), name: 'Feel your best'));
   }
 
   Future<void> _options(String title, List<(String, IconData)> opts,
@@ -461,7 +461,7 @@ class FeelBestPage extends StatelessWidget {
             PillButton(
               label: 'Feel my best!',
               onTap: () => Navigator.pushReplacement(
-                  context, fadeRoute(const AnalyzingPage())),
+                  context, fadeRoute(const AnalyzingPage(), name: 'Analyzing')),
             ),
             const SizedBox(height: 30),
           ],
@@ -589,7 +589,7 @@ class _AnalyzingPageState extends State<AnalyzingPage> with TickerProviderStateM
     }
     await Future.delayed(const Duration(milliseconds: 700));
     if (mounted) {
-      Navigator.pushReplacement(context, fadeRoute(const SaveProgressPage()));
+      Navigator.pushReplacement(context, fadeRoute(const SaveProgressPage(), name: 'Save progress'));
     }
   }
 
@@ -761,7 +761,7 @@ class _SaveProgressPageState extends State<SaveProgressPage> {
     await OruvState.i.createStarterShields();
     OruvState.i.startPendingFirstShield();
     if (!mounted) return;
-    Navigator.pushAndRemoveUntil(context, fadeRoute(const HomePage(), ms: 700), (_) => false);
+    Navigator.pushAndRemoveUntil(context, fadeRoute(const HomePage(), ms: 700, name: 'Home'), (_) => false);
   }
 
   /// Signing in is all this page does. The app root notices the new session,

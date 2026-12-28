@@ -7,6 +7,7 @@ import 'package:posthog_flutter/posthog_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../components/auth/resetPassword.dart';
+import '../services/analytics.dart';
 import '../services/auth_redirect_service.dart';
 import 'auth.dart';
 import 'home.dart';
@@ -65,7 +66,8 @@ class _OruvAppState extends State<OruvApp> {
       case AuthChangeEvent.signedOut:
         _exit();
       case AuthChangeEvent.passwordRecovery:
-        _nav.currentState?.push(MaterialPageRoute(builder: (_) => const ResetPasswordScreen()));
+        _nav.currentState?.push(MaterialPageRoute(
+            settings: const RouteSettings(name: 'Reset password'), builder: (_) => const ResetPasswordScreen()));
       default:
         break;
     }
@@ -82,11 +84,13 @@ class _OruvAppState extends State<OruvApp> {
     final answered = s.mainFocus != null || s.screenTime != null || s.age != null;
     if (answered) await s.saveOnboarding();
     if (s.name.isNotEmpty) await s.saveName();
+    final planned = s.starterPlans.length;
     await s.loadLive();
     await s.createStarterShields();
     await s.adoptOnboardingApps();
     s.startPendingFirstShield();
-    _nav.currentState?.pushAndRemoveUntil(fadeRoute(const HomePage(), ms: 600), (_) => false);
+    _nav.currentState?.pushAndRemoveUntil(fadeRoute(const HomePage(), ms: 600, name: 'Home'), (_) => false);
+    Analytics.enteredHome(shieldsPlanned: planned);
   }
 
   Future<void> _exit() async {
@@ -97,7 +101,7 @@ class _OruvAppState extends State<OruvApp> {
     } catch (_) {}
     await OruvState.i.signedOut();
     OruvState.i.live = true;
-    _nav.currentState?.pushAndRemoveUntil(fadeRoute(const SplashPage(), ms: 400), (_) => false);
+    _nav.currentState?.pushAndRemoveUntil(fadeRoute(const SplashPage(), ms: 400, name: 'Welcome'), (_) => false);
   }
 
   Future<void> _listenForLinks() async {
@@ -116,7 +120,8 @@ class _OruvAppState extends State<OruvApp> {
       await _auth.getSessionFromUrl(uri);
       await AuthRedirectService.clearPendingFlow(check.flow!);
       if (check.flow == AuthRedirectFlow.resetPassword && _auth.currentSession != null) {
-        _nav.currentState?.push(MaterialPageRoute(builder: (_) => const ResetPasswordScreen()));
+        _nav.currentState?.push(MaterialPageRoute(
+            settings: const RouteSettings(name: 'Reset password'), builder: (_) => const ResetPasswordScreen()));
       }
     } catch (e) {
       _messenger.currentState?.showSnackBar(
@@ -125,6 +130,9 @@ class _OruvAppState extends State<OruvApp> {
     }
   }
 
+  /// Flutter names the first route '/'; this is what it really shows.
+  String get _firstScreen => _startSignedIn ? 'Loading' : 'Welcome';
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -132,7 +140,10 @@ class _OruvAppState extends State<OruvApp> {
       debugShowCheckedModeBanner: false,
       navigatorKey: _nav,
       scaffoldMessengerKey: _messenger,
-      navigatorObservers: [PosthogObserver()],
+      navigatorObservers: [
+        PosthogObserver(nameExtractor: (r) => r.name == '/' ? _firstScreen : r.name),
+        OnboardingObserver(initial: _firstScreen),
+      ],
       theme: ThemeData(
         useMaterial3: true,
         scaffoldBackgroundColor: OC.bg,

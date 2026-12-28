@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/analytics.dart';
 import '../home_sections.dart';
 import '../mascot.dart';
 import '../native/shield_engine.dart';
@@ -206,12 +207,12 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                             onTap: ms < 700
                                 ? null
                                 : () => Navigator.pushReplacement(
-                                    context, fadeRoute(const NamePage())),
+                                    context, fadeRoute(const NamePage(), name: 'Name')),
                           ),
                           const SizedBox(height: 14),
                           Pressable(
                             onTap: () => Navigator.push(
-                                context, fadeRoute(const SaveProgressPage(signIn: true))),
+                                context, fadeRoute(const SaveProgressPage(signIn: true), name: 'Sign in')),
                             child: Text.rich(
                               TextSpan(children: [
                                 const TextSpan(text: 'Already have an account? '),
@@ -287,7 +288,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     super.dispose();
   }
 
-  void _next() => Navigator.pushReplacement(context, fadeRoute(const ShieldsPage()));
+  void _next() => Navigator.pushReplacement(context, fadeRoute(const ShieldsPage(), name: 'Smart shields'));
 
   /// From the question sheet to the first shield's setup.
   void _continue() {
@@ -297,6 +298,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
         if (_picks.contains(t.key)) StarterPlan(t),
     ];
     s.mainFocus = _plans.first.template.focus;
+    Analytics.onboardingStep('Set up shields');
     setState(() {
       _sheetUp = false;
       _step = 0;
@@ -338,7 +340,7 @@ class _FirstFocusPageState extends State<FirstFocusPage> with SingleTickerProvid
     HapticFeedback.selectionClick();
     final p = _plan!;
     if (ShieldEngine.i.supported && !await ShieldEngine.i.authorized()) {
-      final ok = await s.requestScreenTime();
+      final ok = await s.requestScreenTime(from: 'onboarding');
       if (!ok || !mounted) return;
     }
     if (!mounted) return;
@@ -811,7 +813,7 @@ class _ShieldsPageState extends State<ShieldsPage> {
 
   void _next(bool allowed) {
     OruvState.i.screenTimeAllowed = allowed;
-    Navigator.pushReplacement(context, waveRoute(const GoalPage()));
+    Navigator.pushReplacement(context, waveRoute(const GoalPage(), name: 'Goal'));
   }
 
   @override
@@ -855,7 +857,7 @@ class _ShieldsPageState extends State<ShieldsPage> {
                   onTap: () async {
                     // On the phone, ask iOS for real; the mock dialog is for the preview.
                     if (ShieldEngine.i.supported) {
-                      final ok = await OruvState.i.requestScreenTime();
+                      final ok = await OruvState.i.requestScreenTime(from: 'onboarding');
                       if (mounted) _next(ok);
                     } else {
                       setState(() => _ask = true);

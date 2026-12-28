@@ -86,7 +86,8 @@ class _HomePageState extends State<HomePage> {
           _editShield(s.guardShield!);
         }
       case 'settings':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsPage()));
+        Navigator.push(context, MaterialPageRoute(
+            settings: const RouteSettings(name: 'Settings'), builder: (_) => const SettingsPage()));
       case 'app':
         final apps = s.session?.apps ?? s.guardShield?.apps ?? s.blocklist;
         final app = apps.where((a) => a.id == args['id']).firstOrNull;
@@ -112,7 +113,7 @@ class _HomePageState extends State<HomePage> {
         if (s.screenTimeAllowed) {
           ShieldEngine.i.showScreenTime();
         } else {
-          Navigator.of(context).push(waveRoute(const ScreenTimePage()));
+          Navigator.of(context).push(waveRoute(const ScreenTimePage(), name: 'Screen time'));
         }
       case 'shieldEdit':
         final sh = shieldById();
@@ -124,7 +125,7 @@ class _HomePageState extends State<HomePage> {
         _newShield();
       case 'challenge':
         final c = s.challenges.where((x) => x.id == args['id']).firstOrNull;
-        if (c != null) Navigator.push(context, waveRoute(ChallengeDetailPage(c: c)));
+        if (c != null) Navigator.push(context, waveRoute(ChallengeDetailPage(c: c), name: 'Challenge'));
     }
   }
 
@@ -141,6 +142,7 @@ class _HomePageState extends State<HomePage> {
             kicker: 'Shield complete',
             title: 'You protected ${fmtMin(r.minutes)}.\nZero doomscrolling!',
           ),
+          name: 'Celebration',
         ),
       );
     } else {
@@ -171,7 +173,7 @@ class _HomePageState extends State<HomePage> {
   void _tapApp(BlockApp app) {
     if (s.guarding && !s.onBreak) {
       // Simulates opening a shielded app.
-      Navigator.push(context, fadeRoute(BlockedAppScreen(app: app), ms: 350));
+      Navigator.push(context, fadeRoute(BlockedAppScreen(app: app), ms: 350, name: 'Blocked app'));
     } else if (s.onBreak) {
       _toast('${app.name} is open during your break');
     } else {
@@ -326,7 +328,8 @@ class _HomePageState extends State<HomePage> {
                     icon: Icons.settings_rounded,
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const SettingsPage()),
+                      MaterialPageRoute(
+                          settings: const RouteSettings(name: 'Settings'), builder: (_) => const SettingsPage()),
                     ),
                   ),
                 ],
@@ -501,7 +504,7 @@ class _HomePageState extends State<HomePage> {
                     c: s.challenges[i],
                     onTap: () => Navigator.push(
                       context,
-                      waveRoute(ChallengeDetailPage(c: s.challenges[i])),
+                      waveRoute(ChallengeDetailPage(c: s.challenges[i]), name: 'Challenge'),
                     ),
                   ),
                 ),
